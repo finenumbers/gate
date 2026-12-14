@@ -17,7 +17,7 @@
 
 ## Образы GHCR
 
-Публикуются на каждый push в `main`, тег всегда `latest` (linux/amd64):
+Публикуются при создании стабильного **GitHub Release** (на актуальном `main`, с тегами `:vX.Y.Z` и `:latest`, `linux/amd64`) или вручную через `workflow_dispatch`:
 
 - [`ghcr.io/finenumbers/gate:latest`](https://github.com/finenumbers/gate/pkgs/container/gate)
 - [`ghcr.io/finenumbers/gate-poller:latest`](https://github.com/finenumbers/gate/pkgs/container/gate-poller)
@@ -50,10 +50,10 @@ docker compose up -d --build
    - Compose path: `deploy/portainer.stack.yml`
    - Branch: `main`
 3. Env: `POSTGRES_PASSWORD`, `BETTER_AUTH_SECRET`, `APP_ENCRYPTION_KEY` (`openssl rand -base64 32`), `GATE_DOCKER_AGENT_TOKEN` и `GATE_AWG_TOKEN` (отдельные секреты, тоже `openssl rand -base64 32`), `APP_URL` (публичный HTTPS **без** `/` на конце). Для геолокации endpoint: `GEOIP_API_URL` и `GEOIP_API_KEY` (`X-API-Key`). На том же хосте, что GeoIP: `GEOIP_API_URL=http://geoip_api:3000` (`finenumbers-gate-poller` должен быть в сети `proxy`). Пустые значения отключают lookup, опрос не падает. Без `GATE_DOCKER_AGENT_TOKEN` или `GATE_AWG_TOKEN` стек не стартует: служебные API закрыты, если токена нет. `GATE_AWG_TOKEN` нужен до Pull and redeploy. На хосте должен быть `/dev/net/tun`.
-4. Включите **Re-pull image** при обновлении.
+4. Включите **GitOps updates → Webhook** и **Re-pull image**, скопируйте URL вебхука и добавьте его в секрет репозитория GitHub `PORTAINER_WEBHOOK_URL` (Settings → Secrets and variables → Actions). После этого каждый новый стабильный GitHub Release автоматически соберёт все 5 образов и обновит стек в Portainer.
 5. Настройте NPM по инструкции ниже.
 
-Редеплой: Pull and redeploy + Re-pull image — всегда новый `latest`.
+Редеплой вручную: Pull and redeploy + Re-pull image (или автоматический по `PORTAINER_WEBHOOK_URL` при публикации релиза).
 
 Postgres в проде не публикуется на хост.
 

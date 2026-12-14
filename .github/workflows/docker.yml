@@ -1,20 +1,29 @@
-name: GHCR latest
+name: Gate CI/CD
 
 on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional version tag (e.g. v0.1.66). Leave empty to publish current main as latest."
+        required: false
+        default: ""
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: gate-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   test:
+    name: Lint & Unit Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,21 +33,72 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx prisma generate
+      - run: npm run lint
       - run: npm test
 
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: Publish GHCR Images & Trigger Portainer
     needs: test
+    concurrency:
+      group: finenumbers-gate-publish-prod
+      cancel-in-progress: false
+    if: >-
+      (github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Enforce main-branch release gate
+        run: |
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          MAIN_HEAD="$(git rev-parse refs/remotes/origin/main)"
+          if [[ "${GITHUB_SHA}" != "${MAIN_HEAD}" ]]; then
+            echo "::error::Refusing to publish: commit ${GITHUB_SHA} is not current origin/main HEAD (${MAIN_HEAD})"
+            exit 1
+          fi
+          echo "Verified ${GITHUB_SHA} matches origin/main HEAD"
+
+      - name: Prepare release tag
+        id: meta
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "release" ]]; then
+            RAW_TAG="${RELEASE_TAG}"
+          else
+            RAW_TAG="${INPUT_VERSION}"
+          fi
+
+          if [[ -n "${RAW_TAG}" ]]; then
+            if [[ ! "${RAW_TAG}" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Invalid stable release version tag format: ${RAW_TAG}"
+              exit 1
+            fi
+            echo "release_tag=${RAW_TAG}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "release_tag=sha-${GITHUB_SHA::7}" >> "${GITHUB_OUTPUT}"
+          fi
+
       - uses: docker/setup-buildx-action@v3
+
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/bake-action@v6
+
+      - name: Build and push images
+        uses: docker/bake-action@v6
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
         with:
           files: docker-bake.hcl
           push: true
@@ -47,3 +107,25 @@ jobs:
           set: |
             *.cache-from=type=gha
             *.cache-to=type=gha,mode=max
+
+      - name: Trigger Portainer stack webhook
+        env:
+          PORTAINER_WEBHOOK_URL: ${{ secrets.PORTAINER_WEBHOOK_URL }}
+        run: |
+          if [ -z "${PORTAINER_WEBHOOK_URL}" ]; then
+            echo "::notice::PORTAINER_WEBHOOK_URL secret is not set; release images were pushed to GHCR without triggering Portainer redeploy."
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 60 -X POST "${PORTAINER_WEBHOOK_URL}"
+          echo "Portainer stack webhook triggered successfully."
+
+      - name: Write deployment summary
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+        run: |
+          {
+            echo "## Gate release published to GHCR"
+            echo ""
+            echo "- **Tag:** \`${RELEASE_TAG}\` + \`latest\`"
+            echo "- **Images:** \`gate\`, \`gate-poller\`, \`gate-migrate\`, \`gate-docker-agent\`, \`gate-awg\`"
+          } >> "${GITHUB_STEP_SUMMARY}"

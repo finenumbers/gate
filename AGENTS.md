@@ -78,18 +78,18 @@ Run relevant checks before finishing changes:
 ## 5. CI/CD & Production Deployment (`netsense.cloud`)
 
 - **CI Pipeline (`.github/workflows/docker.yml`):**
-  - On every PR and push to `main`: `npm ci` → `npx prisma generate` → `npm test` (Node 22).
-  - On push to `main` (after `test` passes): builds and pushes all 5 `linux/amd64` images via `docker-bake.hcl` to `ghcr.io/finenumbers/gate*:latest`:
+  - On every PR and push to `main`: `npm ci` → `npx prisma generate` → `npm run lint` → `npm test` (Node 22). Does **not** overwrite prod `:latest` images.
+  - On stable GitHub Release (`release: [published]`, non-draft, non-prerelease, verified against `origin/main` HEAD) or manual `workflow_dispatch` on `main` (after `test` passes): builds and pushes all 5 `linux/amd64` images via `docker-bake.hcl` (`:latest` + `:vX.Y.Z`) to `ghcr.io/finenumbers/gate*:latest`, then sends `POST` to `secrets.PORTAINER_WEBHOOK_URL` (if configured):
     - `ghcr.io/finenumbers/gate:latest`
     - `ghcr.io/finenumbers/gate-poller:latest`
     - `ghcr.io/finenumbers/gate-migrate:latest`
     - `ghcr.io/finenumbers/gate-docker-agent:latest`
     - `ghcr.io/finenumbers/gate-awg:latest`
 - **Production Environment:**
-  - Hosted on **`netsense.cloud`** (SSH access available) running **Docker standalone** managed via **Portainer** (not Swarm).
-  - Portainer stack tracks `https://github.com/finenumbers/gate`, branch `main`, compose file `deploy/portainer.stack.yml`.
+  - Hosted on **`netsense.cloud`** (SSH alias `FN-netsense.cloud`, Docker via `sudo -n docker`) running **Docker standalone** managed via **Portainer** (not Swarm).
+  - Portainer stack `finenumbers-gate` tracks `https://github.com/finenumbers/gate`, branch `main`, compose file `deploy/portainer.stack.yml` with GitOps Webhook (`PORTAINER_WEBHOOK_URL`) and Re-pull image enabled.
   - Sits behind an existing Nginx Proxy Manager on external Docker network `proxy` (NPM forwards to `http://finenumbers-gate-app:8088`, WebSockets ON, Force SSL; `APP_URL` must match the public HTTPS origin with no trailing `/`).
-  - Rollout flow: push to `main` → wait for GHCR `GHCR latest` workflow to finish → Portainer *Pull and redeploy* with *Re-pull image* enabled.
+  - Rollout flow: push to `main` → create stable GitHub Release `vX.Y.Z` → `Gate CI/CD` tests, publishes `:vX.Y.Z` + `:latest` to GHCR, and triggers `PORTAINER_WEBHOOK_URL` automatically.
 - **Production SSH Safety:**
   - Treat `netsense.cloud` as strictly **read-only** by default (inspect `docker ps`, `docker logs`, `docker inspect`, network/health status).
   - **Never** restart/stop/recreate containers, run SQL writes, edit Portainer stack env/secrets, or touch `amnezia-awg*` containers on `netsense.cloud` without explicit user approval.
