@@ -426,7 +426,7 @@ export async function pollServer(serverId: string, options?: { deadlineMs?: numb
       data: { lastPollAt: new Date(), lastPollError: null, ...icmpWriteFields(icmpResult) },
     });
     await writeResolvedIps(server.id, server.host, server.resolvedIps, await ipPromise);
-    await enrichServerPeerEndpoints(serverId);
+    await enrichServerPeerEndpoints(serverId, { canWrite: () => canWritePoll(startedEpoch) });
   } catch (error) {
     if (isGoneAfterDelete(error)) {
       return;

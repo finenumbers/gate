@@ -18,8 +18,20 @@ import {
 import { presenceCutoff } from "@/server/poll-defaults";
 import { db } from "@/lib/db";
 
-const inflight = new Map<string, Promise<EndpointGeo | null>>();
+const inflight = new Map<string, Promise<{ geo: EndpointGeo | null; result: GeoipLookupResult }>>();
 let startupLogged = false;
+
+export function shouldWriteNegativeGeoCache(result: GeoipLookupResult): boolean {
+  return result.kind === "empty";
+}
+
+export function shouldStopGeoipTick(result: GeoipLookupResult, consecutiveUnavailable: number): boolean {
+  return (
+    result.kind === "ratelimit" ||
+    result.kind === "auth" ||
+    (result.kind === "unavailable" && consecutiveUnavailable >= 3)
+  );
+}
 
 export function warnIfGeoipDisabled(): void {
   if (startupLogged) {
@@ -108,7 +120,27 @@ async function writeCache(ip: string, geo: EndpointGeo | null, ok: boolean): Pro
   });
 }
 
-async function lookupAndCache(ip: string): Promise<EndpointGeo | null> {
+type CachedGeoRow = {
+  ip: string;
+  countryName: string | null;
+  cityName: string | null;
+  organization: string | null;
+  ok: boolean;
+  lookedUpAt: Date;
+};
+
+function cachedGeoValue(cached: CachedGeoRow | undefined): EndpointGeo | null {
+  if (!cached?.ok) {
+    return null;
+  }
+  return {
+    countryName: cached.countryName,
+    cityName: cached.cityName,
+    organization: cached.organization,
+  };
+}
+
+async function lookupAndCache(ip: string): Promise<{ geo: EndpointGeo | null; result: GeoipLookupResult }> {
   const pending = inflight.get(ip);
   if (pending) {
     return pending;
@@ -118,16 +150,13 @@ async function lookupAndCache(ip: string): Promise<EndpointGeo | null> {
     const result = await fetchGeoipLookup(ip);
     if (result.kind === "ok") {
       await writeCache(ip, result.geo, true);
-      return result.geo;
+      return { geo: result.geo, result };
     }
-    if (result.kind === "empty" || result.kind === "auth" || result.kind === "unavailable") {
+    if (shouldWriteNegativeGeoCache(result)) {
       await writeCache(ip, null, false);
-      return null;
+      return { geo: null, result };
     }
-    if (result.kind === "ratelimit") {
-      throw Object.assign(new Error("rate limited"), { status: 429 });
-    }
-    return null;
+    return { geo: null, result };
   })();
 
   inflight.set(ip, work);
@@ -136,28 +165,6 @@ async function lookupAndCache(ip: string): Promise<EndpointGeo | null> {
   } finally {
     inflight.delete(ip);
   }
-}
-
-async function resolveIp(
-  ip: string,
-  allowApi: () => boolean,
-): Promise<{ geo: EndpointGeo | null; source: "cache" | "api" | "skip" }> {
-  const cached = await db.ipGeoCache.findUnique({ where: { ip } });
-  if (cached && cacheIsFresh(cached)) {
-    return {
-      geo: cached.ok ? { countryName: cached.countryName, cityName: cached.cityName, organization: cached.organization } : null,
-      source: "cache",
-    };
-  }
-  if (!allowApi()) {
-    return {
-      geo: cached?.ok
-        ? { countryName: cached.countryName, cityName: cached.cityName, organization: cached.organization }
-        : null,
-      source: "skip",
-    };
-  }
-  return { geo: await lookupAndCache(ip), source: "api" };
 }
 
 async function mapPool<T>(items: T[], concurrency: number, fn: (item: T) => Promise<void>): Promise<void> {
@@ -192,9 +199,13 @@ export async function resolveEndpointGeos(
     return resolved;
   }
 
+  const cacheRows = await db.ipGeoCache.findMany({ where: { ip: { in: ips } } });
+  const cacheMap = new Map<string, CachedGeoRow>(cacheRows.map((row) => [row.ip, row]));
+
   const deadlineAt = options?.deadlineAt ?? Date.now() + GEOIP_ENRICH_DEADLINE_MS;
   let tickCalls = 0;
   let stopApi = false;
+  let consecutiveUnavailable = 0;
   let lookedUp = 0;
   let cached = 0;
   let failed = 0;
@@ -213,24 +224,44 @@ export async function resolveEndpointGeos(
 
   await mapPool(ips, GEOIP_LOOKUP_CONCURRENCY, async (ip) => {
     try {
-      const resolvedIp = await resolveIp(ip, allowApi);
-      if (resolvedIp.source === "cache") {
+      const existing = cacheMap.get(ip);
+      if (existing && cacheIsFresh(existing)) {
         cached += 1;
-      } else if (resolvedIp.source === "skip") {
+        const geo = cachedGeoValue(existing);
+        if (hasUsefulGeo(geo)) {
+          resolved.set(ip, geo);
+        }
+        return;
+      }
+      if (!allowApi()) {
         skipped += 1;
-      } else if (hasUsefulGeo(resolvedIp.geo)) {
-        lookedUp += 1;
+        const staleGeo = cachedGeoValue(existing);
+        if (hasUsefulGeo(staleGeo)) {
+          resolved.set(ip, staleGeo);
+        }
+        return;
+      }
+      const { geo, result } = await lookupAndCache(ip);
+      if (result.kind === "unavailable") {
+        consecutiveUnavailable += 1;
       } else {
-        failed += 1;
+        consecutiveUnavailable = 0;
       }
-      if (hasUsefulGeo(resolvedIp.geo)) {
-        resolved.set(ip, resolvedIp.geo);
-      }
-    } catch (error) {
-      failed += 1;
-      if (error && typeof error === "object" && "status" in error && error.status === 429) {
+      if (shouldStopGeoipTick(result, consecutiveUnavailable)) {
         stopApi = true;
       }
+      if (hasUsefulGeo(geo)) {
+        lookedUp += 1;
+        resolved.set(ip, geo);
+        return;
+      }
+      failed += 1;
+      const staleGeo = cachedGeoValue(existing);
+      if (hasUsefulGeo(staleGeo)) {
+        resolved.set(ip, staleGeo);
+      }
+    } catch {
+      failed += 1;
     }
   });
 
@@ -240,23 +271,51 @@ export async function resolveEndpointGeos(
   return resolved;
 }
 
-export async function applyResolvedGeos(geos: Map<string, EndpointGeo>): Promise<void> {
+export async function applyResolvedGeos(
+  geos: Map<string, EndpointGeo>,
+  serverId?: string,
+  options?: { canWrite?: () => boolean },
+): Promise<void> {
+  if (geos.size === 0) {
+    return;
+  }
+  const canWrite = options?.canWrite ?? (() => true);
   for (const [ip, geo] of geos) {
+    if (!canWrite()) {
+      return;
+    }
     if (!hasUsefulGeo(geo)) {
       continue;
     }
     const match = endpointMatchFilter(ip);
     await db.peer.updateMany({
-      where: { AND: [match, { status: "ACTIVE" }] },
+      where: {
+        ...(serverId ? { vpnInstance: { serverId } } : {}),
+        status: "ACTIVE",
+        endpointCountryName: null,
+        endpointCityName: null,
+        endpointOrganization: null,
+        AND: [match],
+      },
       data: {
         endpointCountryName: geo.countryName,
         endpointCityName: geo.cityName,
         endpointOrganization: geo.organization,
       },
     });
+    if (!canWrite()) {
+      return;
+    }
     await db.peerPresenceEvent.updateMany({
       where: {
-        AND: [match, { countryName: null, cityName: null, organization: null }, { peer: { status: "ACTIVE" } }],
+        peer: {
+          ...(serverId ? { vpnInstance: { serverId } } : {}),
+          status: "ACTIVE",
+        },
+        countryName: null,
+        cityName: null,
+        organization: null,
+        AND: [match],
       },
       data: {
         countryName: geo.countryName,
@@ -267,7 +326,10 @@ export async function applyResolvedGeos(geos: Map<string, EndpointGeo>): Promise
   }
 }
 
-export async function enrichServerPeerEndpoints(serverId: string): Promise<void> {
+export async function enrichServerPeerEndpoints(
+  serverId: string,
+  options?: { canWrite?: () => boolean },
+): Promise<void> {
   warnIfGeoipDisabled();
   if (!isGeoipConfigured()) {
     return;
@@ -277,20 +339,37 @@ export async function enrichServerPeerEndpoints(serverId: string): Promise<void>
     const since = presenceCutoff();
     const [peers, events] = await Promise.all([
       db.peer.findMany({
-        where: { vpnInstance: { serverId }, status: "ACTIVE" },
+        where: {
+          vpnInstance: { serverId },
+          status: "ACTIVE",
+          endpoint: { not: null },
+          endpointCountryName: null,
+          endpointCityName: null,
+          endpointOrganization: null,
+        },
         select: { endpoint: true },
       }),
       db.peerPresenceEvent.findMany({
-        where: { peer: { vpnInstance: { serverId }, status: "ACTIVE" }, occurredAt: { gte: since } },
+        where: {
+          peer: { vpnInstance: { serverId }, status: "ACTIVE" },
+          occurredAt: { gte: since },
+          endpoint: { not: null },
+          countryName: null,
+          cityName: null,
+          organization: null,
+        },
         select: { endpoint: true },
         distinct: ["endpoint"],
       }),
     ]);
+    if (peers.length === 0 && events.length === 0) {
+      return;
+    }
     const geos = await resolveEndpointGeos(
       [...peers.map((peer) => peer.endpoint), ...events.map((event) => event.endpoint)],
       { deadlineAt: Date.now() + GEOIP_ENRICH_DEADLINE_MS },
     );
-    await applyResolvedGeos(geos);
+    await applyResolvedGeos(geos, serverId, options);
   } catch (error) {
     const message = error instanceof Error ? error.message : "enrich failed";
     console.error(`[geoip] enrich failed server=${serverId}: ${message}`);

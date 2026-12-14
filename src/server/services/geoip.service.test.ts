@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fetchGeoipLookup } from "./geoip.service";
+import { fetchGeoipLookup, shouldStopGeoipTick, shouldWriteNegativeGeoCache } from "./geoip.service";
 
 test("fetchGeoipLookup skips the network when env is empty", async () => {
   let called = 0;
@@ -67,4 +67,35 @@ test("fetchGeoipLookup maps abort to unavailable timeout", async () => {
     },
   });
   assert.deepEqual(result, { kind: "unavailable", reason: "timeout" });
+});
+
+test("shouldWriteNegativeGeoCache writes negative cache only for authoritative empty responses", () => {
+  assert.equal(shouldWriteNegativeGeoCache({ kind: "empty" }), true);
+  assert.equal(shouldWriteNegativeGeoCache({ kind: "auth" }), false);
+  assert.equal(shouldWriteNegativeGeoCache({ kind: "unavailable", reason: "timeout" }), false);
+  assert.equal(shouldWriteNegativeGeoCache({ kind: "ratelimit" }), false);
+  assert.equal(shouldWriteNegativeGeoCache({ kind: "disabled" }), false);
+  assert.equal(
+    shouldWriteNegativeGeoCache({
+      kind: "ok",
+      geo: { countryName: "RU", cityName: null, organization: null },
+    }),
+    false,
+  );
+});
+
+test("shouldStopGeoipTick stops on ratelimit, auth, or 3 consecutive unavailable responses", () => {
+  assert.equal(shouldStopGeoipTick({ kind: "ratelimit" }, 0), true);
+  assert.equal(shouldStopGeoipTick({ kind: "auth" }, 0), true);
+  assert.equal(shouldStopGeoipTick({ kind: "unavailable", reason: "HTTP 503" }, 1), false);
+  assert.equal(shouldStopGeoipTick({ kind: "unavailable", reason: "HTTP 503" }, 2), false);
+  assert.equal(shouldStopGeoipTick({ kind: "unavailable", reason: "HTTP 503" }, 3), true);
+  assert.equal(shouldStopGeoipTick({ kind: "empty" }, 3), false);
+  assert.equal(
+    shouldStopGeoipTick(
+      { kind: "ok", geo: { countryName: "RU", cityName: null, organization: null } },
+      3,
+    ),
+    false,
+  );
 });
