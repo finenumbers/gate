@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { isProtocolTraffic } from "@/lib/presence";
+import { clampHoverIndex, nearestPointIndex, pointXRatio } from "@/lib/traffic-chart";
 import { RX_COLOR, TX_COLOR } from "@/lib/traffic-colors";
 import { formatBytes, formatChartTime } from "@/lib/utils";
 
@@ -65,9 +66,13 @@ export function TrafficChart({
     const maxValue = Math.max(...points.flatMap((point) => [point.rx, point.tx]), 0);
     const ticks = yTicks(maxValue);
     const max = ticks[ticks.length - 1] ?? 1;
-    const span = points.length > 1 ? points[points.length - 1]!.t - points[0]!.t : 0;
-    const xAt = (index: number) =>
-      left + (points.length <= 1 ? innerW / 2 : (index / (points.length - 1)) * innerW);
+    const minT = points.length > 0 ? points[0]!.t : 0;
+    const span = points.length > 1 ? Math.max(0, points[points.length - 1]!.t - minT) : 0;
+    const xAt = (index: number) => {
+      const point = points[index];
+      const ratio = point ? pointXRatio(point.t, minT, span, index, points.length) : 0.5;
+      return left + ratio * innerW;
+    };
     const yAt = (value: number) => top + innerH - (value / max) * innerH;
     const path = (key: "rx" | "tx") =>
       points
@@ -77,12 +82,13 @@ export function TrafficChart({
       points.length > 1
         ? `${path(key)} L${xAt(points.length - 1).toFixed(1)},${yAt(0).toFixed(1)} L${xAt(0).toFixed(1)},${yAt(0).toFixed(1)} Z`
         : "";
-    const timeIndexes = points.length <= 1 ? [0] : [0, Math.floor((points.length - 1) / 2), points.length - 1];
-    if (points.length >= 5) {
-      timeIndexes.splice(1, 0, Math.floor((points.length - 1) / 4));
-      timeIndexes.splice(3, 0, Math.floor(((points.length - 1) * 3) / 4));
-    }
-    return { width, left, top, innerW, innerH, max, ticks, span, xAt, yAt, path, area, timeIndexes: [...new Set(timeIndexes)] };
+    const timeTickRatios = points.length <= 1 ? [0.5] : points.length >= 5 ? [0, 0.25, 0.5, 0.75, 1] : [0, 0.5, 1];
+    const timeTicks = timeTickRatios.map((ratio, idx) => ({
+      key: `t-${idx}`,
+      x: left + ratio * innerW,
+      t: span > 0 ? Math.round(minT + ratio * span) : (points[Math.round(ratio * (points.length - 1))]?.t ?? minT),
+    }));
+    return { width, left, top, innerW, innerH, max, ticks, span, xAt, yAt, path, area, timeTicks };
   }, [points, height, width]);
 
   if (points.length < 2) {
@@ -96,7 +102,8 @@ export function TrafficChart({
     );
   }
 
-  const active = hover !== null ? points[hover] : null;
+  const safeHover = clampHoverIndex(hover, points.length);
+  const active = safeHover !== null ? points[safeHover] : null;
 
   return (
     <div className="space-y-3">
@@ -124,10 +131,10 @@ export function TrafficChart({
           onMouseLeave={() => setHover(null)}
           onMouseMove={(event) => {
             const rect = event.currentTarget.getBoundingClientRect();
+            if (rect.width <= 0) return;
             const x = ((event.clientX - rect.left) / rect.width) * layout.width;
             const ratio = (x - layout.left) / layout.innerW;
-            const index = Math.round(Math.min(1, Math.max(0, ratio)) * (points.length - 1));
-            setHover(index);
+            setHover(nearestPointIndex(points, ratio));
           }}
         >
           {layout.ticks.map((tick) => (
@@ -152,35 +159,35 @@ export function TrafficChart({
               </text>
             </g>
           ))}
-          {layout.timeIndexes.map((index) => (
+          {layout.timeTicks.map((tick) => (
             <text
-              key={`t-${index}`}
-              x={layout.xAt(index)}
+              key={tick.key}
+              x={tick.x}
               y={height - 12}
               textAnchor="middle"
               className="fill-muted-foreground"
               fontSize="11"
             >
-              {formatChartTime(points[index]!.t, layout.span)}
+              {formatChartTime(tick.t, layout.span)}
             </text>
           ))}
           <path d={layout.area("tx")} fill={TX_COLOR} opacity="0.18" />
           <path d={layout.area("rx")} fill={RX_COLOR} opacity="0.18" />
           <path d={layout.path("rx")} fill="none" stroke={RX_COLOR} strokeWidth="2" />
           <path d={layout.path("tx")} fill="none" stroke={TX_COLOR} strokeWidth="2" />
-          {hover !== null && (
+          {safeHover !== null && active && (
             <>
               <line
-                x1={layout.xAt(hover)}
-                x2={layout.xAt(hover)}
+                x1={layout.xAt(safeHover)}
+                x2={layout.xAt(safeHover)}
                 y1={layout.top}
                 y2={layout.top + layout.innerH}
                 stroke="currentColor"
                 className="text-foreground/30"
                 strokeDasharray="3 3"
               />
-              <circle cx={layout.xAt(hover)} cy={layout.yAt(points[hover]!.rx)} r="3.5" fill={RX_COLOR} />
-              <circle cx={layout.xAt(hover)} cy={layout.yAt(points[hover]!.tx)} r="3.5" fill={TX_COLOR} />
+              <circle cx={layout.xAt(safeHover)} cy={layout.yAt(active.rx)} r="3.5" fill={RX_COLOR} />
+              <circle cx={layout.xAt(safeHover)} cy={layout.yAt(active.tx)} r="3.5" fill={TX_COLOR} />
             </>
           )}
         </svg>
