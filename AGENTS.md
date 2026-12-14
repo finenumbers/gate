@@ -1,8 +1,8 @@
-# AGENTS.md — awg-stat (Gate)
+# AGENTS.md — Gate
 
 ## 1. Project Overview & Non-Negotiable Invariants
 
-**Gate (`awg-stat`)** is a strictly **read-only** monitoring and traffic statistics web service for existing **AmneziaVPN / AmneziaWG 3.1** servers.
+**Gate** is a strictly **read-only** monitoring and traffic statistics web service for existing **AmneziaVPN / AmneziaWG 3.1** servers.
 
 - **Stack:** Next.js 15 (`output: "standalone"`), React 19, TypeScript (strict), Tailwind CSS v4, PostgreSQL 16, Prisma 6, Better Auth, `ssh2`, `dockerode`, Node 22 (in Docker/CI).
 - **Read-Only VPN Invariant (CRITICAL):** Gate never installs protocols, modifies VPN configs, writes to `clientsTable` / `awg0.conf`, reads private/secret keys, or changes container lifecycle.
@@ -79,15 +79,15 @@ Run relevant checks before finishing changes:
 
 - **CI Pipeline (`.github/workflows/docker.yml`):**
   - On every PR and push to `main`: `npm ci` → `npx prisma generate` → `npm test` (Node 22).
-  - On push to `main` (after `test` passes): builds and pushes all 5 `linux/amd64` images via `docker-bake.hcl` to `ghcr.io/finenumbers/awg-stat*:latest`:
-    - `ghcr.io/finenumbers/awg-stat:latest`
-    - `ghcr.io/finenumbers/awg-stat-poller:latest`
-    - `ghcr.io/finenumbers/awg-stat-migrate:latest`
-    - `ghcr.io/finenumbers/awg-stat-docker-agent:latest`
-    - `ghcr.io/finenumbers/awg-stat-awg:latest`
+  - On push to `main` (after `test` passes): builds and pushes all 5 `linux/amd64` images via `docker-bake.hcl` to `ghcr.io/finenumbers/gate*:latest`:
+    - `ghcr.io/finenumbers/gate:latest`
+    - `ghcr.io/finenumbers/gate-poller:latest`
+    - `ghcr.io/finenumbers/gate-migrate:latest`
+    - `ghcr.io/finenumbers/gate-docker-agent:latest`
+    - `ghcr.io/finenumbers/gate-awg:latest`
 - **Production Environment:**
   - Hosted on **`netsense.cloud`** (SSH access available) running **Docker standalone** managed via **Portainer** (not Swarm).
-  - Portainer stack tracks `https://github.com/finenumbers/awg-stat`, branch `main`, compose file `deploy/portainer.stack.yml`.
+  - Portainer stack tracks `https://github.com/finenumbers/gate`, branch `main`, compose file `deploy/portainer.stack.yml`.
   - Sits behind an existing Nginx Proxy Manager on external Docker network `proxy` (NPM forwards to `http://gate-app:8088`, WebSockets ON, Force SSL; `APP_URL` must match the public HTTPS origin with no trailing `/`).
   - Rollout flow: push to `main` → wait for GHCR `GHCR latest` workflow to finish → Portainer *Pull and redeploy* with *Re-pull image* enabled.
 - **Production SSH Safety:**

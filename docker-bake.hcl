@@ -15,10 +15,10 @@ target "app" {
   dockerfile = "Dockerfile"
   target     = "runner"
   platforms  = ["linux/amd64"]
-  tags = ["${REGISTRY}/${IMAGE_OWNER}/awg-stat:latest"]
+  tags = ["${REGISTRY}/${IMAGE_OWNER}/gate:latest"]
   labels = {
-    "org.opencontainers.image.source" = "https://github.com/finenumbers/awg-stat"
-    "org.opencontainers.image.title"  = "awg-stat"
+    "org.opencontainers.image.source" = "https://github.com/finenumbers/gate"
+    "org.opencontainers.image.title"  = "gate"
   }
 }
 
@@ -27,10 +27,10 @@ target "poller" {
   dockerfile = "Dockerfile"
   target     = "poller"
   platforms  = ["linux/amd64"]
-  tags = ["${REGISTRY}/${IMAGE_OWNER}/awg-stat-poller:latest"]
+  tags = ["${REGISTRY}/${IMAGE_OWNER}/gate-poller:latest"]
   labels = {
-    "org.opencontainers.image.source" = "https://github.com/finenumbers/awg-stat"
-    "org.opencontainers.image.title"  = "awg-stat-poller"
+    "org.opencontainers.image.source" = "https://github.com/finenumbers/gate"
+    "org.opencontainers.image.title"  = "gate-poller"
   }
 }
 
@@ -39,10 +39,10 @@ target "docker-agent" {
   dockerfile = "Dockerfile"
   target     = "docker-agent"
   platforms  = ["linux/amd64"]
-  tags = ["${REGISTRY}/${IMAGE_OWNER}/awg-stat-docker-agent:latest"]
+  tags = ["${REGISTRY}/${IMAGE_OWNER}/gate-docker-agent:latest"]
   labels = {
-    "org.opencontainers.image.source" = "https://github.com/finenumbers/awg-stat"
-    "org.opencontainers.image.title"  = "awg-stat-docker-agent"
+    "org.opencontainers.image.source" = "https://github.com/finenumbers/gate"
+    "org.opencontainers.image.title"  = "gate-docker-agent"
   }
 }
 
@@ -51,10 +51,10 @@ target "awg" {
   dockerfile = "Dockerfile"
   target     = "awg"
   platforms  = ["linux/amd64"]
-  tags = ["${REGISTRY}/${IMAGE_OWNER}/awg-stat-awg:latest"]
+  tags = ["${REGISTRY}/${IMAGE_OWNER}/gate-awg:latest"]
   labels = {
-    "org.opencontainers.image.source" = "https://github.com/finenumbers/awg-stat"
-    "org.opencontainers.image.title"  = "awg-stat-awg"
+    "org.opencontainers.image.source" = "https://github.com/finenumbers/gate"
+    "org.opencontainers.image.title"  = "gate-awg"
   }
 }
 
@@ -63,9 +63,9 @@ target "migrate" {
   dockerfile = "Dockerfile"
   target     = "migrator"
   platforms  = ["linux/amd64"]
-  tags = ["${REGISTRY}/${IMAGE_OWNER}/awg-stat-migrate:latest"]
+  tags = ["${REGISTRY}/${IMAGE_OWNER}/gate-migrate:latest"]
   labels = {
-    "org.opencontainers.image.source" = "https://github.com/finenumbers/awg-stat"
-    "org.opencontainers.image.title"  = "awg-stat-migrate"
+    "org.opencontainers.image.source" = "https://github.com/finenumbers/gate"
+    "org.opencontainers.image.title"  = "gate-migrate"
   }
 }

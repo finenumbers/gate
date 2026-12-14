@@ -1,8 +1,8 @@
-# awg-stat (Gate)
+# Gate
 
 Веб-сервис **только для чтения**: мониторинг и статистика уже установленных серверов **AmneziaVPN / AmneziaWG 3.1**.
 
-Репозиторий: [github.com/finenumbers/awg-stat](https://github.com/finenumbers/awg-stat).
+Репозиторий: [github.com/finenumbers/gate](https://github.com/finenumbers/gate).
 
 Управление VPN остаётся в штатном приложении AmneziaVPN. Gate не ставит протокол, не стартует контейнеры и не пишет в `clientsTable` / `awg0.conf`.
 
@@ -19,13 +19,13 @@
 
 Публикуются на каждый push в `main`, тег всегда `latest` (linux/amd64):
 
-- [`ghcr.io/finenumbers/awg-stat:latest`](https://github.com/finenumbers/awg-stat/pkgs/container/awg-stat)
-- [`ghcr.io/finenumbers/awg-stat-poller:latest`](https://github.com/finenumbers/awg-stat/pkgs/container/awg-stat-poller)
-- [`ghcr.io/finenumbers/awg-stat-migrate:latest`](https://github.com/finenumbers/awg-stat/pkgs/container/awg-stat-migrate)
-- [`ghcr.io/finenumbers/awg-stat-docker-agent:latest`](https://github.com/finenumbers/awg-stat/pkgs/container/awg-stat-docker-agent)
-- [`ghcr.io/finenumbers/awg-stat-awg:latest`](https://github.com/finenumbers/awg-stat/pkgs/container/awg-stat-awg)
+- [`ghcr.io/finenumbers/gate:latest`](https://github.com/finenumbers/gate/pkgs/container/gate)
+- [`ghcr.io/finenumbers/gate-poller:latest`](https://github.com/finenumbers/gate/pkgs/container/gate-poller)
+- [`ghcr.io/finenumbers/gate-migrate:latest`](https://github.com/finenumbers/gate/pkgs/container/gate-migrate)
+- [`ghcr.io/finenumbers/gate-docker-agent:latest`](https://github.com/finenumbers/gate/pkgs/container/gate-docker-agent)
+- [`ghcr.io/finenumbers/gate-awg:latest`](https://github.com/finenumbers/gate/pkgs/container/gate-awg)
 
-После первой публикации в GitHub Packages выставьте у пакетов visibility **Public** — иначе Portainer не сможет тянуть образы без логина. У `awg-stat-docker-agent` это нужно при первом выкате локального режима.
+После первой публикации в GitHub Packages выставьте у всех пакетов visibility **Public** — иначе Portainer не сможет тянуть образы без логина.
 
 ## Локальный запуск (Docker)
 
@@ -46,7 +46,7 @@ docker compose up -d --build
 
 1. Дождитесь публикации `:latest` в GHCR и сделайте пакеты Public.
 2. Portainer → Stacks → Add stack → **Repository**
-   - URL: `https://github.com/finenumbers/awg-stat`
+   - URL: `https://github.com/finenumbers/gate`
    - Compose path: `deploy/portainer.stack.yml`
    - Branch: `main`
 3. Env: `POSTGRES_PASSWORD`, `BETTER_AUTH_SECRET`, `APP_ENCRYPTION_KEY` (`openssl rand -base64 32`), `GATE_DOCKER_AGENT_TOKEN` и `GATE_AWG_TOKEN` (отдельные секреты, тоже `openssl rand -base64 32`), `APP_URL` (публичный HTTPS **без** `/` на конце). Для геолокации endpoint: `GEOIP_API_URL` и `GEOIP_API_KEY` (`X-API-Key`). На том же хосте, что GeoIP: `GEOIP_API_URL=http://geoip_api:3000` (`gate-poller` должен быть в сети `proxy`). Пустые значения отключают lookup, опрос не падает. Без `GATE_DOCKER_AGENT_TOKEN` или `GATE_AWG_TOKEN` стек не стартует: служебные API закрыты, если токена нет. `GATE_AWG_TOKEN` нужен до Pull and redeploy. На хосте должен быть `/dev/net/tun`.
@@ -63,7 +63,7 @@ NPM в этот стек **не входит**: используется уже 
 
 ### Что должно быть готово
 
-- Стек awg-stat уже запущен в Portainer (контейнер `gate-app` в статусе running).
+- Стек Gate уже запущен в Portainer (контейнер `gate-app` в статусе running).
 - NPM крутится на **том же Docker Engine**, в сети `proxy`.
 - DNS-имя (например `stat.example.com`) указывает на IP хоста NPM.
 

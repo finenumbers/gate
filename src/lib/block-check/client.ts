@@ -18,7 +18,7 @@ import {
 const CHECK_TIMEOUT_MS = 15_000;
 const MAX_BODY_BYTES = 4_000_000;
 const MAX_ERROR_BODY_BYTES = 4_096;
-const USER_AGENT = "awg-stat";
+const USER_AGENT = "gate";
 
 export type CheckOutcome = {
   kind: "verdict" | "keep";

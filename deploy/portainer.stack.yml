@@ -2,12 +2,12 @@
 # NPM is not part of this stack. Its Docker network is named "proxy".
 #
 # Deploy: Portainer → Stacks → Add stack → Repository
-#   https://github.com/finenumbers/awg-stat
+#   https://github.com/finenumbers/gate
 #   Compose path: deploy/portainer.stack.yml
 #   Branch: main
 # Enable "Re-pull image" on update. Images are always :latest.
 #
-# After the first GHCR publish, set the packages to Public, including awg-stat-awg.
+# After the first GHCR publish, set all packages to Public, including gate-awg.
 # NPM: see README «Настройка Nginx Proxy Manager».
 # Proxy Host: http://gate-app:8088, WebSockets ON, Force SSL.
 # APP_URL must be the public HTTPS URL without a trailing slash.
@@ -31,7 +31,7 @@ services:
       start_period: 10s
 
   migrate:
-    image: ghcr.io/finenumbers/awg-stat-migrate:latest
+    image: ghcr.io/finenumbers/gate-migrate:latest
     pull_policy: always
     container_name: gate-migrate
     environment:
@@ -42,7 +42,7 @@ services:
     restart: "no"
 
   app:
-    image: ghcr.io/finenumbers/awg-stat:latest
+    image: ghcr.io/finenumbers/gate:latest
     pull_policy: always
     container_name: gate-app
     restart: unless-stopped
@@ -83,7 +83,7 @@ services:
       - npm_proxy
 
   docker-agent:
-    image: ghcr.io/finenumbers/awg-stat-docker-agent:latest
+    image: ghcr.io/finenumbers/gate-docker-agent:latest
     pull_policy: always
     container_name: gate-docker-agent
     restart: unless-stopped
@@ -105,7 +105,7 @@ services:
       start_period: 5s
 
   poller:
-    image: ghcr.io/finenumbers/awg-stat-poller:latest
+    image: ghcr.io/finenumbers/gate-poller:latest
     pull_policy: always
     container_name: gate-poller
     restart: unless-stopped
@@ -142,7 +142,7 @@ services:
       - npm_proxy
 
   awg:
-    image: ghcr.io/finenumbers/awg-stat-awg:latest
+    image: ghcr.io/finenumbers/gate-awg:latest
     pull_policy: always
     container_name: gate-awg
     restart: unless-stopped
