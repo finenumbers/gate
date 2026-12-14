@@ -8,12 +8,12 @@
 
 ## Что делает
 
-- Подключается по SSH к Debian-серверу, где уже работает контейнер `amnezia-awg2`
+- Подключается по SSH к Linux-серверу (Debian/Ubuntu), где уже работает запущенный контейнер `amnezia-awg2` (Gate никогда не запускает его сам)
 - На том же Docker-хосте читает уже запущенный `amnezia-awg2` без SSH: служебный контейнер `finenumbers-gate-docker-agent` смотрит только этот контейнер и только скрипт чтения `awg show`
 - Читает несекретные селекторы `awg show all` и файл `/opt/amnezia/awg/clientsTable`
-- Хранит историю трафика в своей PostgreSQL
+- Хранит историю трафика и журнал присутствия в своей PostgreSQL
 - Показывает имена пиров из `clientsTable` на VPN
-- Периодически меряет задержку до каждого хоста по ICMP (если доступен)
+- Периодически меряет задержку до каждого хоста по ICMP (если доступен) и проверяет блокировки ТСПУ на [cheburcheck.ru](https://cheburcheck.ru)
 
 ## Образы GHCR
 
@@ -49,13 +49,30 @@ docker compose up -d --build
    - URL: `https://github.com/finenumbers/gate`
    - Compose path: `deploy/portainer.stack.yml`
    - Branch: `main`
-3. Env: `POSTGRES_PASSWORD`, `BETTER_AUTH_SECRET`, `APP_ENCRYPTION_KEY` (`openssl rand -base64 32`), `GATE_DOCKER_AGENT_TOKEN` и `GATE_AWG_TOKEN` (отдельные секреты, тоже `openssl rand -base64 32`), `APP_URL` (публичный HTTPS **без** `/` на конце). Для геолокации endpoint: `GEOIP_API_URL` и `GEOIP_API_KEY` (`X-API-Key`). На том же хосте, что GeoIP: `GEOIP_API_URL=http://geoip_api:3000` (`finenumbers-gate-poller` должен быть в сети `proxy`). Пустые значения отключают lookup, опрос не падает. Без `GATE_DOCKER_AGENT_TOKEN` или `GATE_AWG_TOKEN` стек не стартует: служебные API закрыты, если токена нет. `GATE_AWG_TOKEN` нужен до Pull and redeploy. На хосте должен быть `/dev/net/tun`.
+3. Задайте переменные окружения стека (см. таблицу ниже). Без `GATE_DOCKER_AGENT_TOKEN` или `GATE_AWG_TOKEN` стек не стартует: служебные API закрыты, если токена нет (`GATE_AWG_TOKEN` нужен до Pull and redeploy).
 4. Включите **GitOps updates → Webhook** и **Re-pull image**, скопируйте URL вебхука и добавьте его в секрет репозитория GitHub `PORTAINER_WEBHOOK_URL` (Settings → Secrets and variables → Actions). После этого каждый новый стабильный GitHub Release автоматически соберёт все 5 образов и обновит стек в Portainer.
 5. Настройте NPM по инструкции ниже.
 
 Редеплой вручную: Pull and redeploy + Re-pull image (или автоматический по `PORTAINER_WEBHOOK_URL` при публикации релиза).
 
 Postgres в проде не публикуется на хост.
+
+### Переменные окружения и требования хоста
+
+| Переменная | Обязательна | Назначение |
+|---|---|---|
+| `POSTGRES_PASSWORD` | да | Пароль PostgreSQL стека |
+| `APP_URL` | да | Публичный HTTPS-адрес **без** `/` на конце (также задаёт `BETTER_AUTH_URL`) |
+| `BETTER_AUTH_SECRET` | да | Секрет сессий Better Auth (`openssl rand -base64 32`) |
+| `APP_ENCRYPTION_KEY` | да | Ключ шифрования SSH-доступов и конфига AWG в БД (ровно 32 байта в base64: `openssl rand -base64 32`) |
+| `GATE_DOCKER_AGENT_TOKEN` | да | Отдельный Bearer-токен для `finenumbers-gate-docker-agent` (`openssl rand -base64 32`) |
+| `GATE_AWG_TOKEN` | да | Отдельный Bearer-токен для `finenumbers-gate-awg` (`openssl rand -base64 32`) |
+| `GEOIP_API_URL`, `GEOIP_API_KEY` | нет | Геолокация endpoint (`X-API-Key`). На том же хосте: `GEOIP_API_URL=http://geoip_api:3000` (`poller` подключён к сети `proxy`). Пустые отключают lookup, опрос не падает |
+| `GATE_CHEBURCHECK_TOKEN` | нет | API-токен для сканеров [cheburcheck.ru](https://cheburcheck.ru/kb/api#authorization) |
+| `GATE_BLOCK_CHECK` | нет | Поставьте `0`, чтобы отключить проверки ТСПУ |
+| `GATE_RUN_POLLER` | нет | В проде встроенный поллер в `app` выключен; `1` нужен только для аварийного отката на in-process poller |
+
+Требования хоста: `/dev/net/tun` и поддержка `net.ipv4.conf.{all,default}.rp_filter=2` для контейнера `awg`; `cap_add: NET_RAW` для ICMP в `poller` (уже прописано в compose/стеке).
 
 ## Настройка Nginx Proxy Manager
 
@@ -151,11 +168,31 @@ docker exec finenumbers-gate-poller ping -c 1 <host>
 
 `finenumbers-gate-awg` не публикует порт и не входит в сеть NPM. Останов этого контейнера не останавливает опрос узлов, которые ходят напрямую.
 
-## Безопасность чтения
+## Статусы пиров и хранение данных
 
-Разрешены только шаблонные команды: `docker ps/inspect` и `docker exec … awg show all <selector>` + `cat clientsTable`.
+### Статусы пиров
 
-Запрещены `dump`, `private-key`, `header-protection-key`, `awg0.conf`, любые `docker restart/run`, запись в VPN.
+- **онлайн** — последнее рукопожатие было не больше 180 секунд назад и за последний 15-секундный опрос прошло больше 4 КБ трафика.
+- **онлайн · сессия** — рукопожатие свежее (≤ 180 с), но трафик за опрос в пределах служебного keepalive (≤ 4 КБ).
+- **офлайн** — рукопожатие старше 180 секунд.
+- **данные устарели** — последний успешный опрос сервера был больше 120 секунд назад.
+
+### Хранение данных и очистка БД
+
+База не растёт бесконечно — `finenumbers-gate-poller` раз в час автоматически очищает старые записи, а `finenumbers-gate-migrate` при каждом обновлении дополнительно чистит сырые сэмплы и запускает `VACUUM (ANALYZE)`:
+
+- **Сырые 15-секундные сэмплы** (`peer_sample`, `server_sample`) — 48 часов (графики `30m` и `24h`).
+- **Журнал присутствия и кэш GeoIP** (`peer_presence_event`, `ip_geo_cache`) — 30 дней.
+- **Журнал аудита** (`audit_event`) — 90 дней.
+- **Почасовые итоги трафика** (`peer_hourly_sample`) — 365 дней по умолчанию (окно `30d` и история сервера сохраняются даже после удаления пира в VPN).
+- **Истёкшие сессии** (`session`, `verification`) — удаляются ежечасно.
+
+## Безопасность и доступ
+
+- **Только чтение VPN:** разрешены только шаблонные команды `docker ps/inspect`, `docker exec … awg show all <selector>` и `cat /opt/amnezia/awg/clientsTable`. Запрещены `dump`, `private-key`, `header-protection-key`, `awg0.conf`, любые `docker restart/run/stop` и запись в VPN.
+- **Один администратор:** после создания учётной записи на `/setup` регистрация навсегда закрывается (проверяется и в приложении, и уникальным индексом в PostgreSQL).
+- **Шифрование секретов:** SSH-доступы и `.conf` клиента AmneziaWG хранятся в БД в зашифрованном виде (`APP_ENCRYPTION_KEY`). Не теряйте и не меняйте этот ключ без необходимости — после его смены сохранённые доступы и конфиг AWG перестанут расшифровываться и их придётся ввести заново.
+- **SSH-проверки:** Gate запоминает отпечаток ключа хоста при первом подключении (TOFU) и отклоняет подключение при его изменении (после переустановки VPN-сервера пересохраните его доступ в настройках узла). Для не-root SSH-пользователя требуется passwordless `sudo -n docker` — пароль в `sudo` Gate никогда не передаёт.
 
 ## Стек
 
