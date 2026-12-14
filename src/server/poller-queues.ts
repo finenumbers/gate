@@ -32,5 +32,10 @@ export function clearAllQueues(): void {
   for (const queue of queues.values()) {
     queue.clear();
   }
+}
+
+export async function waitAllQueuesIdle(): Promise<void> {
+  const active = [...queues.values()];
   queues.clear();
+  await Promise.all(active.map((queue) => queue.onIdle()));
 }

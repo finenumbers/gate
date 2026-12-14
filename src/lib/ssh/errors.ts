@@ -61,10 +61,14 @@ export function shouldRetrySshPoll(error: unknown, alreadyRetried: boolean, rema
   return isSshTransportError(error);
 }
 
+export const POLLER_LEASE_FENCE_MARGIN_MS = 5_000;
+
 export function canCommitPoll(input: {
   stopping: boolean;
   startedEpoch: number | null;
   currentEpoch: number | null;
+  leaseExpiresAtMs?: number | null;
+  nowMs?: number;
 }): boolean {
   if (input.stopping) {
     return false;
@@ -72,5 +76,14 @@ export function canCommitPoll(input: {
   if (input.startedEpoch === null || input.currentEpoch === null) {
     return false;
   }
-  return input.startedEpoch === input.currentEpoch;
+  if (input.startedEpoch !== input.currentEpoch) {
+    return false;
+  }
+  if (input.leaseExpiresAtMs != null) {
+    const now = input.nowMs ?? Date.now();
+    if (now >= input.leaseExpiresAtMs - POLLER_LEASE_FENCE_MARGIN_MS) {
+      return false;
+    }
+  }
+  return true;
 }

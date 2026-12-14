@@ -14,7 +14,7 @@ import { blockCheckHostKey, canQueryBlockCheckHost } from "@/lib/block-check/tar
 import { readBlockCheckToken } from "@/lib/block-check/token";
 import { db } from "@/lib/db";
 import { canCommitPoll } from "@/lib/ssh/errors";
-import { getPollerEpoch, isPollerStopping } from "@/server/poller-runtime";
+import { getPollerEpoch, getPollerLeaseExpiresAtMs, isPollerStopping } from "@/server/poller-runtime";
 
 const REFRESH_BACKOFF_MS = 60_000;
 
@@ -75,6 +75,7 @@ function canWrite(startedEpoch: number | null): boolean {
     stopping: isPollerStopping(),
     startedEpoch,
     currentEpoch: getPollerEpoch(),
+    leaseExpiresAtMs: getPollerLeaseExpiresAtMs(),
   });
 }
 

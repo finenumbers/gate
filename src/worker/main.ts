@@ -1,3 +1,4 @@
+import { db } from "@/lib/db";
 import { startPoller, stopPoller } from "@/server/poller";
 
 let exiting = false;
@@ -15,6 +16,7 @@ async function shutdown(signal: string) {
   try {
     await stopPoller();
   } finally {
+    await db.$disconnect().catch(() => undefined);
     process.exit(0);
   }
 }

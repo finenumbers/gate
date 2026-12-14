@@ -31,7 +31,7 @@ import { getSshSessionRegistry } from "@/lib/ssh/session-registry";
 import { isPeerOnline, presenceTransition, previousPresenceOnline } from "@/lib/presence";
 import { pushSparkline, sparklinePoint } from "@/lib/sparkline";
 import { POLL_DEADLINE_MS, POLL_INTERVAL_SEC, presenceCutoff, rawSampleCutoff } from "@/server/poll-defaults";
-import { getPollerEpoch, isPollerStopping } from "@/server/poller-runtime";
+import { getPollerEpoch, getPollerLeaseExpiresAtMs, isPollerStopping } from "@/server/poller-runtime";
 import { displayPeerEndpoint } from "@/lib/utils";
 import { getServerSecret } from "@/server/services/identity.service";
 import { enrichServerPeerEndpoints } from "@/server/services/geoip.service";
@@ -288,6 +288,7 @@ function canWritePoll(startedEpoch: number | null): boolean {
     stopping: isPollerStopping(),
     startedEpoch,
     currentEpoch: getPollerEpoch(),
+    leaseExpiresAtMs: getPollerLeaseExpiresAtMs(),
   });
 }
 

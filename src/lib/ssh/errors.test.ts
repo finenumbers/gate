@@ -76,4 +76,16 @@ test("commit is allowed only for the same live epoch", () => {
   assert.equal(canCommitPoll({ stopping: false, startedEpoch: 3, currentEpoch: 4 }), false);
   assert.equal(canCommitPoll({ stopping: true, startedEpoch: 3, currentEpoch: 3 }), false);
   assert.equal(canCommitPoll({ stopping: false, startedEpoch: null, currentEpoch: 1 }), false);
+  assert.equal(
+    canCommitPoll({ stopping: false, startedEpoch: 3, currentEpoch: 3, leaseExpiresAtMs: 100_000, nowMs: 90_000 }),
+    true,
+  );
+  assert.equal(
+    canCommitPoll({ stopping: false, startedEpoch: 3, currentEpoch: 3, leaseExpiresAtMs: 100_000, nowMs: 95_000 }),
+    false,
+  );
+  assert.equal(
+    canCommitPoll({ stopping: false, startedEpoch: 3, currentEpoch: 3, leaseExpiresAtMs: 100_000, nowMs: 99_000 }),
+    false,
+  );
 });
