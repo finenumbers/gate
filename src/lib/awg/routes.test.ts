@@ -180,6 +180,8 @@ test("shows domains, bare addresses, DNS, and kernel leftovers", () => {
 test("route payload states stay distinct from an empty list", () => {
   assert.equal(presentAwgRoutes(null).status, "unavailable");
   assert.equal(presentAwgRoutes({ up: false, routes: [] }).status, "down");
+  assert.deepEqual(parseAwgRoutePayload({ up: false }), { up: false, routes: [] });
+  assert.equal(presentAwgRoutes(parseAwgRoutePayload({ up: false })).status, "down");
   assert.equal(presentAwgRoutes({ up: true, routes: [] }).status, "empty");
   assert.equal(presentAwgRoutes(parseAwgRoutePayload({ up: true, routes: [{ host: 1, ip: "203.0.113.10", dns: false }] })).status, "unavailable");
   const listed = presentAwgRoutes({ up: true, routes: [{ host: "vpn.example.com", ip: "203.0.113.10", dns: false }] });

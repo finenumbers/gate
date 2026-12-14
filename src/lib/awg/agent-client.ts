@@ -1,5 +1,6 @@
 import { connect, type Socket } from "node:net";
 
+import { formatConnectTarget, splitHttpHead } from "@/lib/awg/connect";
 import { parseAwgRoutePayload, type AwgListedRoute } from "@/lib/awg/routes";
 import { isSafeProbeHost } from "@/lib/net/probe-host";
 
@@ -198,42 +199,69 @@ export function openAwgTunnelSocket(ip: string, port: number): Promise<Socket> {
   }
   const proxy = new URL(config.url);
   const proxyPort = Number(proxy.port || 80);
+  const target = formatConnectTarget(ip, port);
+  const maxHeadBytes = 8192;
   return new Promise((resolve, reject) => {
     const socket = connect(proxyPort, proxy.hostname);
-    let buffer = "";
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      socket.off("error", onError);
+      socket.off("close", onClose);
+      socket.off("end", onClose);
+      socket.off("connect", onConnect);
+      socket.off("data", onData);
+    };
     const fail = (error: Error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
       socket.destroy();
       reject(error);
     };
     const timer = setTimeout(() => fail(new Error("Контейнер AmneziaWG недоступен")), 10_000);
-    socket.on("error", (error) => {
-      clearTimeout(timer);
+    const onError = (error: unknown) => {
       fail(error instanceof Error ? error : new Error("Контейнер AmneziaWG недоступен"));
-    });
-    socket.on("connect", () => {
+    };
+    const onClose = () => {
+      fail(new Error("Туннель AmneziaWG закрыл соединение"));
+    };
+    const onConnect = () => {
       socket.write(
-        `CONNECT ${ip}:${port} HTTP/1.1\r\nHost: ${ip}:${port}\r\nAuthorization: Bearer ${config.token}\r\n\r\n`,
+        `CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\nAuthorization: Bearer ${config.token}\r\n\r\n`,
       );
-    });
-    socket.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString("utf8");
-      const split = buffer.indexOf("\r\n\r\n");
-      if (split < 0) {
+    };
+    const onData = (chunk: Buffer) => {
+      totalBytes += chunk.length;
+      chunks.push(chunk);
+      const merged = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, totalBytes);
+      const split = splitHttpHead(merged);
+      if (!split) {
+        if (totalBytes > maxHeadBytes) {
+          fail(new Error("Туннель AmneziaWG вернул некорректный ответ"));
+        }
         return;
       }
-      clearTimeout(timer);
-      const header = buffer.slice(0, split);
-      const rest = buffer.slice(split + 4);
-      socket.removeAllListeners("data");
-      if (!header.startsWith("HTTP/1.1 200")) {
+      if (split.head.length > maxHeadBytes || !split.head.startsWith("HTTP/1.1 200")) {
         fail(new Error("Туннель AmneziaWG не принял соединение"));
         return;
       }
-      if (rest.length > 0) {
-        socket.unshift(Buffer.from(rest));
+      settled = true;
+      cleanup();
+      if (split.rest.length > 0) {
+        socket.unshift(split.rest);
       }
       resolve(socket);
-    });
+    };
+    socket.on("error", onError);
+    socket.on("close", onClose);
+    socket.on("end", onClose);
+    socket.on("connect", onConnect);
+    socket.on("data", onData);
   });
 }
 

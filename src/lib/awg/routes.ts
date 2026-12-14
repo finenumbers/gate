@@ -191,11 +191,14 @@ export function parseAwgRoutePayload(body: unknown): { up: boolean; routes: AwgL
   }
   const up = (body as { up?: unknown }).up;
   const routes = (body as { routes?: unknown }).routes;
-  if (typeof up !== "boolean" || !Array.isArray(routes)) {
+  if (typeof up !== "boolean") {
     return null;
   }
   if (!up) {
     return { up: false, routes: [] };
+  }
+  if (!Array.isArray(routes)) {
+    return null;
   }
   const parsed: AwgListedRoute[] = [];
   for (const item of routes) {

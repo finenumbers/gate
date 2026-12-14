@@ -3,6 +3,7 @@ import { connect } from "node:net";
 import type { Duplex } from "node:stream";
 
 import { AWG_CONF_MAX_BYTES } from "@/lib/awg/conf";
+import { parseConnectTarget } from "@/lib/awg/connect";
 import { bearerMatches } from "@/lib/docker/bearer";
 import { isSafeProbeHost } from "@/lib/net/probe-host";
 import { AwgTunnel } from "@/awg-agent/tunnel";
@@ -76,25 +77,59 @@ function message(error: unknown, fallback: string): string {
 
 function handleConnect(request: IncomingMessage, socket: Duplex, head: Buffer, tunnel: AwgTunnel, token: string) {
   if (!authorized(request, token)) {
+    socket.on("error", () => {});
     socket.end("HTTP/1.1 401 Unauthorized\r\n\r\n");
     return;
   }
-  const target = request.url ?? "";
-  const idx = target.lastIndexOf(":");
-  const host = target.slice(0, idx);
-  const port = Number(target.slice(idx + 1));
-  if (!host || !Number.isInteger(port) || port < 1 || port > 65535 || !isSafeProbeHost(host) || !tunnel.hasRoute(host)) {
+  const parsed = parseConnectTarget(request.url ?? "");
+  if (!parsed || !tunnel.hasRoute(parsed.host)) {
+    socket.on("error", () => {});
     socket.end("HTTP/1.1 403 Forbidden\r\n\r\n");
     return;
   }
-  const upstream = connect(port, host);
-  const fail = () => {
-    socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+  const upstream = connect({ host: parsed.host, port: parsed.port, timeout: 10_000 });
+  let established = false;
+  let closed = false;
+  const teardown = () => {
+    if (closed) {
+      return;
+    }
+    closed = true;
     upstream.destroy();
+    socket.destroy();
   };
-  upstream.once("error", fail);
+  const failBeforeConnect = () => {
+    if (established || closed) {
+      return;
+    }
+    closed = true;
+    upstream.destroy();
+    socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+  };
+  socket.on("error", teardown);
+  socket.on("close", teardown);
+  upstream.on("timeout", failBeforeConnect);
+  upstream.on("error", () => {
+    if (!established) {
+      failBeforeConnect();
+      return;
+    }
+    teardown();
+  });
+  upstream.on("close", () => {
+    if (!established) {
+      failBeforeConnect();
+      return;
+    }
+    teardown();
+  });
   upstream.once("connect", () => {
-    upstream.removeListener("error", fail);
+    if (closed) {
+      upstream.destroy();
+      return;
+    }
+    established = true;
+    upstream.setTimeout(0);
     socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
     if (head.length > 0) {
       upstream.write(head);
