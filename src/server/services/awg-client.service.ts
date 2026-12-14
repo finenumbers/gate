@@ -104,7 +104,12 @@ export async function saveAwgClientConf(text: string, userId: string): Promise<v
   } catch (error) {
     const message = errorText(error, "Не удалось применить конфиг AmneziaWG");
     if (previous) {
-      await applyAwgAgentConf(decryptUtf8(previous)).catch(() => undefined);
+      try {
+        await applyAwgAgentConf(decryptUtf8(previous));
+        await syncAwgRoutes();
+      } catch {
+        // Best-effort rollback; preserve the primary apply error.
+      }
     }
     invalidateAwgNavCache();
     throw new Error(message);

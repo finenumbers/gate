@@ -20,6 +20,10 @@ test("parseConnectTarget rejects unbracketed IPv6, invalid ports, and unsafe hos
   assert.equal(parseConnectTarget("1.2.3.4:abc"), null);
   assert.equal(parseConnectTarget("-bad:22"), null);
   assert.equal(parseConnectTarget("host;rm:22"), null);
+  assert.equal(parseConnectTarget(" 1.2.3.4:22"), null);
+  assert.equal(parseConnectTarget("1.2.3.4 :22"), null);
+  assert.equal(parseConnectTarget("1.2.3.4:22 "), null);
+  assert.equal(parseConnectTarget("[ 2001:db8::1 ]:22"), null);
   assert.equal(parseConnectTarget(""), null);
 });
 

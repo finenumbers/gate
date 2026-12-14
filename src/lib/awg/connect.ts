@@ -5,6 +5,9 @@ import { isSafeProbeHost } from "@/lib/net/probe-host";
 const HTTP_HEAD_END = Buffer.from("\r\n\r\n");
 
 export function parseConnectTarget(target: string): { host: string; port: number } | null {
+  if (!target || target !== target.trim()) {
+    return null;
+  }
   let host: string;
   let portText: string;
 
@@ -15,7 +18,7 @@ export function parseConnectTarget(target: string): { host: string; port: number
     }
     host = target.slice(1, close);
     portText = target.slice(close + 2);
-    if (isIP(host) !== 6) {
+    if (host !== host.trim() || isIP(host) !== 6) {
       return null;
     }
   } else {
@@ -28,7 +31,7 @@ export function parseConnectTarget(target: string): { host: string; port: number
     }
     host = target.slice(0, idx);
     portText = target.slice(idx + 1);
-    if (host.includes(":")) {
+    if (host !== host.trim() || host.includes(":")) {
       return null;
     }
   }

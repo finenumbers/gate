@@ -45,10 +45,11 @@ function appendStreamData(current: string, chunk: Buffer): string {
 }
 
 export class SshClient implements SshSession {
-  private client = new Client();
   private alive = false;
   private closed = false;
   private tunnel: Socket | null = null;
+
+  constructor(private readonly client: Client = new Client()) {}
 
   isAlive(): boolean {
     return this.alive;
@@ -114,6 +115,11 @@ export class SshClient implements SshSession {
         .on("close", () => {
           this.alive = false;
           this.destroyTunnel();
+          if (settled) {
+            return;
+          }
+          settled = true;
+          reject(new Error("SSH-соединение закрыто до завершения рукопожатия"));
         })
         .on("end", () => {
           this.alive = false;
