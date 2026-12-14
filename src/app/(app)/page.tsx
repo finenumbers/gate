@@ -9,7 +9,7 @@ import { overviewIcmpText } from "@/lib/latency";
 import { serverPollBadge } from "@/lib/presence";
 import { activeAwgVersionLabel, formatBytes, formatDbSizeGb, formatInteger } from "@/lib/utils";
 import { getDatabaseSizeBytes } from "@/server/services/database.service";
-import { listServers, serversTraffic24h, serversTraffic30d } from "@/server/services/server.service";
+import { listServers, serversTraffic30d, serversTrafficRecent } from "@/server/services/server.service";
 
 export const dynamic = "force-dynamic";
 
@@ -27,20 +27,6 @@ function overviewPollBadge(server: OverviewServer) {
   });
 }
 
-function sumSampleDeltas(samples: { rxDelta: bigint; txDelta: bigint }[]): DirectionTotals {
-  let rx = 0n;
-  let tx = 0n;
-  for (const sample of samples) {
-    rx += sample.rxDelta;
-    tx += sample.txDelta;
-  }
-  return { rx, tx };
-}
-
-function addTotals(a: DirectionTotals, b: DirectionTotals): DirectionTotals {
-  return { rx: a.rx + b.rx, tx: a.tx + b.tx };
-}
-
 function sumTrafficMap(totals: Map<string, DirectionTotals>): DirectionTotals {
   let rx = 0n;
   let tx = 0n;
@@ -54,20 +40,29 @@ function sumTrafficMap(totals: Map<string, DirectionTotals>): DirectionTotals {
 export default async function OverviewPage() {
   const [servers, databaseSizeBytes] = await Promise.all([listServers(), getDatabaseSizeBytes()]);
   const serverIds = servers.map((server) => server.id);
-  const [traffic24h, traffic30d] = await Promise.all([
-    serversTraffic24h(serverIds),
-    serversTraffic30d(serverIds),
+  const now = Date.now();
+  const [trafficRecent, traffic30d] = await Promise.all([
+    serversTrafficRecent(serverIds, now),
+    serversTraffic30d(serverIds, now),
   ]);
   const activeServers = servers.filter((server) => overviewPollBadge(server).kind === "online").length;
-  const total30m = servers.reduce<DirectionTotals>(
-    (acc, server) => addTotals(acc, sumSampleDeltas(server.serverSamples)),
-    { rx: 0n, tx: 0n },
-  );
-  const total24h = sumTrafficMap(traffic24h);
+  let total30mRx = 0n;
+  let total30mTx = 0n;
+  let total24hRx = 0n;
+  let total24hTx = 0n;
+  for (const recent of trafficRecent.values()) {
+    total30mRx += recent["30m"].rx;
+    total30mTx += recent["30m"].tx;
+    total24hRx += recent["24h"].rx;
+    total24hTx += recent["24h"].tx;
+  }
+  const total30m: DirectionTotals = { rx: total30mRx, tx: total30mTx };
+  const total24h: DirectionTotals = { rx: total24hRx, tx: total24hTx };
   const total30d = sumTrafficMap(traffic30d);
   const rows: OverviewServerRow[] = servers.map((server) => {
     const latest = server.serverSamples[0];
     const pollBadge = overviewPollBadge(server);
+    const recent = trafficRecent.get(server.id);
     return {
       id: server.id,
       name: server.name,
@@ -83,8 +78,8 @@ export default async function OverviewPage() {
         : { kind: "count", total: server.vpnInstance?.peers.length ?? 0 },
       versionLabel: pollBadge.label,
       versionTone: pollBadge.tone,
-      traffic30m: sumSampleDeltas(server.serverSamples),
-      traffic24h: traffic24h.get(server.id) ?? { rx: 0n, tx: 0n },
+      traffic30m: recent?.["30m"] ?? { rx: 0n, tx: 0n },
+      traffic24h: recent?.["24h"] ?? { rx: 0n, tx: 0n },
       traffic30d: traffic30d.get(server.id) ?? { rx: 0n, tx: 0n },
       icmpText: overviewIcmpText(server.lastIcmpRttMs, server.lastIcmpAt),
       blockStatus: server.lastBlockStatus,

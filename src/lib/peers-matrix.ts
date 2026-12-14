@@ -47,7 +47,7 @@ export function trafficMapForWindow<K extends string>(
   return traffic;
 }
 
-type CellDraft = { id: string; rx: bigint; tx: bigint };
+type CellDraft = { id: string; bestTotal: bigint; rx: bigint; tx: bigint };
 
 export function buildPeersTrafficMatrix(
   servers: PeersMatrixServer[],
@@ -65,13 +65,26 @@ export function buildPeersTrafficMatrix(
 
     const byServer = byName.get(name) ?? new Map<string, CellDraft>();
     const previous = byServer.get(peer.serverId);
-    if (previous && previous.id <= peer.id) {
-      byName.set(name, byServer);
-      continue;
-    }
-
     const totals = traffic.get(peer.id) ?? { rx: 0n, tx: 0n };
-    byServer.set(peer.serverId, { id: peer.id, rx: totals.rx, tx: totals.tx });
+    const peerTotal = totals.rx + totals.tx;
+
+    if (!previous) {
+      byServer.set(peer.serverId, {
+        id: peer.id,
+        bestTotal: peerTotal,
+        rx: totals.rx,
+        tx: totals.tx,
+      });
+    } else {
+      const replaceLink =
+        peerTotal > previous.bestTotal || (peerTotal === previous.bestTotal && peer.id < previous.id);
+      byServer.set(peer.serverId, {
+        id: replaceLink ? peer.id : previous.id,
+        bestTotal: replaceLink ? peerTotal : previous.bestTotal,
+        rx: previous.rx + totals.rx,
+        tx: previous.tx + totals.tx,
+      });
+    }
     byName.set(name, byServer);
   }
 

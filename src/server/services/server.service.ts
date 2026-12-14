@@ -7,7 +7,7 @@ import {
   trafficMapForWindow,
   type PeersMatrix,
 } from "@/lib/peers-matrix";
-import { filterPointsSince } from "@/lib/traffic-points";
+import { alignedHourlySince, filterPointsSince } from "@/lib/traffic-points";
 import { comparePeerInternalIp, compareServerName } from "@/lib/utils";
 import { withSshConnection } from "@/lib/ssh/client";
 import { getSshSessionRegistry } from "@/lib/ssh/session-registry";
@@ -105,9 +105,9 @@ export async function listServers() {
         },
       },
       serverSamples: {
-        where: { capturedAt: { gte: new Date(Date.now() - MS_30M) } },
         orderBy: { capturedAt: "desc" },
-        select: { capturedAt: true, rxDelta: true, txDelta: true, onlineCount: true, peerCount: true },
+        take: 1,
+        select: { capturedAt: true, onlineCount: true, peerCount: true },
       },
     },
   });
@@ -410,30 +410,39 @@ function emptyDirectionTotals(): TrafficDirectionTotals {
   return { rx: 0n, tx: 0n };
 }
 
-export async function serversTraffic24h(serverIds: string[]) {
-  const totals = new Map<string, TrafficDirectionTotals>();
+export async function serversTrafficRecent(serverIds: string[], now = Date.now()) {
+  const totals = new Map<string, { "30m": TrafficDirectionTotals; "24h": TrafficDirectionTotals }>();
   for (const serverId of serverIds) {
-    totals.set(serverId, emptyDirectionTotals());
+    totals.set(serverId, { "30m": emptyDirectionTotals(), "24h": emptyDirectionTotals() });
   }
   if (serverIds.length === 0) {
     return totals;
   }
-  const rows = await db.serverSample.groupBy({
-    by: ["serverId"],
-    where: { serverId: { in: serverIds }, capturedAt: { gte: new Date(Date.now() - MS_24H) } },
-    _sum: { rxDelta: true, txDelta: true },
-  });
+  const since30m = new Date(now - MS_30M);
+  const since24h = new Date(now - MS_24H);
+  const rows = await db.$queryRaw<Array<{ serverId: string; rx30m: bigint; tx30m: bigint; rx24h: bigint; tx24h: bigint }>>`
+    SELECT
+      "serverId",
+      COALESCE(SUM("rxDelta") FILTER (WHERE "capturedAt" >= ${since30m}), 0)::bigint AS "rx30m",
+      COALESCE(SUM("txDelta") FILTER (WHERE "capturedAt" >= ${since30m}), 0)::bigint AS "tx30m",
+      COALESCE(SUM("rxDelta"), 0)::bigint AS "rx24h",
+      COALESCE(SUM("txDelta"), 0)::bigint AS "tx24h"
+    FROM "server_sample"
+    WHERE "serverId" IN (${Prisma.join(serverIds)})
+      AND "capturedAt" >= ${since24h}
+    GROUP BY "serverId"
+  `;
   for (const row of rows) {
     totals.set(row.serverId, {
-      rx: row._sum.rxDelta ?? 0n,
-      tx: row._sum.txDelta ?? 0n,
+      "30m": { rx: row.rx30m, tx: row.tx30m },
+      "24h": { rx: row.rx24h, tx: row.tx24h },
     });
   }
   return totals;
 }
 
 function peerHourlySince(now: number) {
-  return new Date(now - MS_30D);
+  return new Date(alignedHourlySince(now, MS_30D));
 }
 
 export async function serversTraffic30d(serverIds: string[], now = Date.now()) {
@@ -551,10 +560,11 @@ export async function peersTrafficTotals(peerIds: string[], now = Date.now()) {
 
 export async function peerTrafficWindows(peerId: string): Promise<TrafficWindowsView> {
   const now = Date.now();
+  const since30mMs = now - MS_30M;
   const since24 = new Date(now - MS_24H);
-  const since30 = new Date(now - MS_30D);
+  const since30 = peerHourlySince(now);
 
-  const [raw24, hourly, totalsByPeer] = await Promise.all([
+  const [raw24, hourly] = await Promise.all([
     db.peerSample.findMany({
       where: { peerId, capturedAt: { gte: since24 } },
       orderBy: { capturedAt: "asc" },
@@ -565,16 +575,29 @@ export async function peerTrafficWindows(peerId: string): Promise<TrafficWindows
       orderBy: { hourStart: "asc" },
       select: { hourStart: true, rxDelta: true, txDelta: true },
     }),
-    peersTrafficTotals([peerId], now),
   ]);
 
-  const totals = totalsByPeer.get(peerId) ?? {
-    "30m": emptyDirectionTotals(),
-    "24h": emptyDirectionTotals(),
-    "30d": emptyDirectionTotals(),
-  };
+  let rx30m = 0n;
+  let tx30m = 0n;
+  let rx24h = 0n;
+  let tx24h = 0n;
+  for (const sample of raw24) {
+    rx24h += sample.rxDelta;
+    tx24h += sample.txDelta;
+    if (sample.capturedAt.getTime() >= since30mMs) {
+      rx30m += sample.rxDelta;
+      tx30m += sample.txDelta;
+    }
+  }
+  let rx30d = 0n;
+  let tx30d = 0n;
+  for (const row of hourly) {
+    rx30d += row.rxDelta;
+    tx30d += row.txDelta;
+  }
+
   const points24raw = raw24.map((sample) => toPoint(sample.capturedAt, sample.rxDelta, sample.txDelta));
-  const points30m = filterPointsSince(points24raw, now - MS_30M);
+  const points30m = filterPointsSince(points24raw, since30mMs);
   const hourlyPoints = hourly.map((row) => ({
     t: row.hourStart.getTime(),
     rx: Number(row.rxDelta),
@@ -582,10 +605,10 @@ export async function peerTrafficWindows(peerId: string): Promise<TrafficWindows
   }));
 
   return {
-    "30m": { totals: serializeDirection(totals["30m"]), points: points30m },
-    "24h": { totals: serializeDirection(totals["24h"]), points: bucketMinutes(points24raw, now - MS_24H, now) },
+    "30m": { totals: serializeDirection({ rx: rx30m, tx: tx30m }), points: points30m },
+    "24h": { totals: serializeDirection({ rx: rx24h, tx: tx24h }), points: bucketMinutes(points24raw, now - MS_24H, now) },
     "30d": {
-      totals: serializeDirection(totals["30d"]),
+      totals: serializeDirection({ rx: rx30d, tx: tx30d }),
       points: fillHours(hourlyPoints, now - MS_30D, now),
     },
   };
@@ -597,7 +620,7 @@ export async function serverTrafficWindows(serverId: string): Promise<TrafficWin
   const since24 = new Date(now - MS_24H);
   const since30 = peerHourlySince(now);
 
-  const [raw30m, minute24, hourly, totals30dByServer] = await Promise.all([
+  const [raw30m, minute24, hourly] = await Promise.all([
     db.serverSample.findMany({
       where: { serverId, capturedAt: { gte: new Date(since30m) } },
       orderBy: { capturedAt: "asc" },
@@ -622,7 +645,6 @@ export async function serverTrafficWindows(serverId: string): Promise<TrafficWin
       _sum: { rxDelta: true, txDelta: true },
       orderBy: { hourStart: "asc" },
     }),
-    serversTraffic30d([serverId], now),
   ]);
 
   const points30m = raw30m.map((sample) => toPoint(sample.capturedAt, sample.rxDelta, sample.txDelta));
@@ -632,21 +654,25 @@ export async function serverTrafficWindows(serverId: string): Promise<TrafficWin
     tx: Number(row.tx),
   }));
   const points24 = bucketMinutes(minutePoints, now - MS_24H, now);
-  const hourlyPoints = hourly.map((row) => ({
-    t: row.hourStart.getTime(),
-    rx: Number(row._sum.rxDelta ?? 0n),
-    tx: Number(row._sum.txDelta ?? 0n),
-  }));
-  const hourlyTotals = totals30dByServer.get(serverId) ?? emptyDirectionTotals();
+  let rx30d = 0n;
+  let tx30d = 0n;
+  const hourlyPoints = hourly.map((row) => {
+    const rx = row._sum.rxDelta ?? 0n;
+    const tx = row._sum.txDelta ?? 0n;
+    rx30d += rx;
+    tx30d += tx;
+    return {
+      t: row.hourStart.getTime(),
+      rx: Number(rx),
+      tx: Number(tx),
+    };
+  });
 
   return {
     "30m": { totals: sumPoints(points30m), points: points30m },
     "24h": { totals: sumPoints(points24), points: points24 },
     "30d": {
-      totals: {
-        rx: Number(hourlyTotals.rx),
-        tx: Number(hourlyTotals.tx),
-      },
+      totals: serializeDirection({ rx: rx30d, tx: tx30d }),
       points: fillHours(hourlyPoints, now - MS_30D, now),
     },
   };

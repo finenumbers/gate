@@ -133,7 +133,7 @@ test("server without peers still contributes a column of dashes", () => {
   assert.deepEqual(matrix.rows[0]?.cells[1], { peerId: "p-uk", rx: 1n, tx: 0n });
 });
 
-test("same name on one server keeps the smaller peer id and does not throw", () => {
+test("same name on one server sums traffic and links to the higher-traffic peer", () => {
   const peers: PeersMatrixPeer[] = [
     { id: "p-b", name: "Иван", serverId: "uk" },
     { id: "p-a", name: "Иван", serverId: "uk" },
@@ -148,7 +148,25 @@ test("same name on one server keeps the smaller peer id and does not throw", () 
   );
 
   assert.equal(matrix.rows.length, 1);
-  assert.deepEqual(matrix.rows[0]?.cells[1], { peerId: "p-a", rx: 3n, tx: 1n });
+  assert.deepEqual(matrix.rows[0]?.cells[1], { peerId: "p-b", rx: 103n, tx: 1n });
+});
+
+test("same name on one server uses smaller peer id as deterministic tie-breaker", () => {
+  const peers: PeersMatrixPeer[] = [
+    { id: "p-b", name: "iPhone", serverId: "uk" },
+    { id: "p-a", name: "iPhone", serverId: "uk" },
+  ];
+  const matrix = buildPeersTrafficMatrix(
+    servers,
+    peers,
+    traffic([
+      ["p-b", 5n, 5n],
+      ["p-a", 6n, 4n],
+    ]),
+  );
+
+  assert.equal(matrix.rows.length, 1);
+  assert.deepEqual(matrix.rows[0]?.cells[1], { peerId: "p-a", rx: 11n, tx: 9n });
 });
 
 test("serializeDirection matches chart Number() totals", () => {

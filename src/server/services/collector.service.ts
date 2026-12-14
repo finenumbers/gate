@@ -202,10 +202,9 @@ async function finishLocalOnboard(
     where: { id: serverId },
     data: { dockerAccess: "DOCKER", lastPollError: null },
   });
-  await persistPoll(serverId, result.containerName, result.parsed, result.inspect, result.peerListComplete);
-  await db.server.update({
-    where: { id: serverId },
-    data: { lastPollAt: new Date(), lastPollError: null },
+  await persistPoll(serverId, result.containerName, result.parsed, result.inspect, result.peerListComplete, {
+    lastPollAt: new Date(),
+    lastPollError: null,
   });
   await enrichServerPeerEndpoints(serverId);
 }
@@ -274,10 +273,9 @@ export async function onboardExistingServer(serverId: string, userId: string | n
     },
   });
 
-  await persistPoll(serverId, result.containerName, result.parsed, result.inspect, result.peerListComplete);
-  await db.server.update({
-    where: { id: serverId },
-    data: { lastPollAt: new Date(), lastPollError: null },
+  await persistPoll(serverId, result.containerName, result.parsed, result.inspect, result.peerListComplete, {
+    lastPollAt: new Date(),
+    lastPollError: null,
   });
   await enrichServerPeerEndpoints(serverId);
   void userId;
@@ -420,10 +418,10 @@ export async function pollServer(serverId: string, options?: { deadlineMs?: numb
       });
     }
 
-    await persistPoll(serverId, result.containerName, result.parsed, result.inspect, result.peerListComplete);
-    await db.server.update({
-      where: { id: serverId },
-      data: { lastPollAt: new Date(), lastPollError: null, ...icmpWriteFields(icmpResult) },
+    await persistPoll(serverId, result.containerName, result.parsed, result.inspect, result.peerListComplete, {
+      lastPollAt: new Date(),
+      lastPollError: null,
+      ...icmpWriteFields(icmpResult),
     });
     await writeResolvedIps(server.id, server.host, server.resolvedIps, await ipPromise);
     await enrichServerPeerEndpoints(serverId, { canWrite: () => canWritePoll(startedEpoch) });
@@ -442,7 +440,7 @@ export async function pollServer(serverId: string, options?: { deadlineMs?: numb
     console.error(`[collector] poll failed server=${serverId}: ${message}`);
     const icmpResult = await icmpPromise;
     if (canWritePoll(startedEpoch)) {
-      await db.server.update({
+      await db.server.updateMany({
         where: { id: serverId },
         data: { lastPollAt: new Date(), lastPollError: message, ...icmpWriteFields(icmpResult) },
       });
@@ -458,9 +456,10 @@ async function persistPoll(
   parsed: ParsedPoll,
   inspect: ParsedDockerInspect,
   peerListComplete: boolean,
+  serverUpdate?: Prisma.ServerUpdateInput,
 ) {
   try {
-    await persistPollUnlocked(serverId, containerName, parsed, inspect, peerListComplete);
+    await persistPollUnlocked(serverId, containerName, parsed, inspect, peerListComplete, serverUpdate);
   } catch (error) {
     if (isGoneAfterDelete(error)) {
       return;
@@ -475,131 +474,161 @@ async function persistPollUnlocked(
   parsed: ParsedPoll,
   inspect: ParsedDockerInspect,
   peerListComplete: boolean,
+  serverUpdate?: Prisma.ServerUpdateInput,
 ) {
   const now = new Date();
   const running = inspect.running;
+  const hourStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), now.getUTCHours()));
 
-  const instance = await db.vpnInstance.upsert({
-    where: { serverId },
-    update: {
-      containerName,
-      interfaceName: parsed.interfaceName ?? "awg0",
-      awgVersion: mapVersion(parsed.awgVersion),
-      listenPort: parsed.listenPort,
-      serverPublicKey: parsed.serverPublicKey,
-      hostListenPort: inspect.hostListenPort,
-      containerStatus: inspect.status,
-      containerStartedAt: inspect.startedAt,
-      containerRestartCount: inspect.restartCount,
-      running,
-      lastSeenAt: now,
-    },
-    create: {
-      serverId,
-      containerName,
-      interfaceName: parsed.interfaceName ?? "awg0",
-      awgVersion: mapVersion(parsed.awgVersion),
-      listenPort: parsed.listenPort,
-      serverPublicKey: parsed.serverPublicKey,
-      hostListenPort: inspect.hostListenPort,
-      containerStatus: inspect.status,
-      containerStartedAt: inspect.startedAt,
-      containerRestartCount: inspect.restartCount,
-      running,
-      lastSeenAt: now,
-    },
-  });
+  const removalSummary = await db.$transaction(
+    async (tx) => {
+      const instance = await tx.vpnInstance.upsert({
+        where: { serverId },
+        update: {
+          containerName,
+          interfaceName: parsed.interfaceName ?? "awg0",
+          awgVersion: mapVersion(parsed.awgVersion),
+          listenPort: parsed.listenPort,
+          serverPublicKey: parsed.serverPublicKey,
+          hostListenPort: inspect.hostListenPort,
+          containerStatus: inspect.status,
+          containerStartedAt: inspect.startedAt,
+          containerRestartCount: inspect.restartCount,
+          running,
+          lastSeenAt: now,
+        },
+        create: {
+          serverId,
+          containerName,
+          interfaceName: parsed.interfaceName ?? "awg0",
+          awgVersion: mapVersion(parsed.awgVersion),
+          listenPort: parsed.listenPort,
+          serverPublicKey: parsed.serverPublicKey,
+          hostListenPort: inspect.hostListenPort,
+          containerStatus: inspect.status,
+          containerStartedAt: inspect.startedAt,
+          containerRestartCount: inspect.restartCount,
+          running,
+          lastSeenAt: now,
+        },
+      });
 
-  const existing = await db.peer.findMany({
-    where: { vpnInstanceId: instance.id },
-    select: {
-      id: true,
-      publicKey: true,
-      status: true,
-      endpoint: true,
-      endpointCountryName: true,
-      endpointCityName: true,
-      endpointOrganization: true,
-      lastRxBytes: true,
-      lastTxBytes: true,
-      lastOnline: true,
-      sparkline: true,
-    },
-  });
-  const existingByKey = new Map(existing.map((peer) => [peer.publicKey, peer]));
-  const peerIds = existing.map((peer) => peer.id);
-  const lastEvents = existing.length
-    ? await db.peerPresenceEvent.findMany({
-        where: { peerId: { in: peerIds } },
-        orderBy: { occurredAt: "desc" },
-        distinct: ["peerId"],
-        select: { id: true, peerId: true, kind: true, endpoint: true },
-      })
-    : [];
-  const lastEventByPeerId = new Map(lastEvents.map((event) => [event.peerId, event]));
-  const seen = new Set<string>();
+      const existing = await tx.peer.findMany({
+        where: { vpnInstanceId: instance.id },
+        select: {
+          id: true,
+          publicKey: true,
+          status: true,
+          endpoint: true,
+          endpointCountryName: true,
+          endpointCityName: true,
+          endpointOrganization: true,
+          lastRxBytes: true,
+          lastTxBytes: true,
+          lastOnline: true,
+          sparkline: true,
+        },
+      });
+      const existingByKey = new Map(existing.map((peer) => [peer.publicKey, peer]));
+      const peerIds = existing.map((peer) => peer.id);
+      const lastEvents = existing.length
+        ? await tx.peerPresenceEvent.findMany({
+            where: { peerId: { in: peerIds } },
+            orderBy: { occurredAt: "desc" },
+            distinct: ["peerId"],
+            select: { id: true, peerId: true, kind: true, endpoint: true },
+          })
+        : [];
+      const lastEventByPeerId = new Map(lastEvents.map((event) => [event.peerId, event]));
+      const seen = new Set<string>();
 
-  let rxDeltaSum = 0n;
-  let txDeltaSum = 0n;
-  let onlineCount = 0;
+      let rxDeltaSum = 0n;
+      let txDeltaSum = 0n;
+      let onlineCount = 0;
 
-  for (const remote of parsed.peers) {
-    seen.add(remote.publicKey);
-    const prev = existingByKey.get(remote.publicKey);
-    const lastEvent = prev ? lastEventByPeerId.get(prev.id) ?? null : null;
+      const sampleRows: Prisma.PeerSampleCreateManyInput[] = [];
+      const presenceRows: Prisma.PeerPresenceEventCreateManyInput[] = [];
+      const hourlyWrites: Array<{ peerId: string; rxDelta: bigint; txDelta: bigint; online: boolean }> = [];
+      const presenceBackfills: Array<{
+        id: string;
+        endpoint: string;
+        countryName: string | null;
+        cityName: string | null;
+        organization: string | null;
+      }> = [];
 
-    const rxDelta = computeDelta(remote.rxBytes, prev?.lastRxBytes ?? null);
-    const txDelta = computeDelta(remote.txBytes, prev?.lastTxBytes ?? null);
-    const online = isPeerOnline({
-      capturedAt: now,
-      handshakeUnix: remote.handshakeUnix,
-      rxDelta,
-      txDelta,
-    });
-    const kind = presenceTransition({
-      online,
-      previousOnline: previousPresenceOnline({
-        lastEventKind: lastEvent?.kind,
-        lastSampleOnline: prev?.lastOnline,
-      }),
-    });
+      for (const remote of parsed.peers) {
+        seen.add(remote.publicKey);
+        const prev = existingByKey.get(remote.publicKey);
+        const lastEvent = prev ? lastEventByPeerId.get(prev.id) ?? null : null;
 
-    rxDeltaSum += rxDelta;
-    txDeltaSum += txDelta;
-    if (online) onlineCount += 1;
+        const rxDelta = computeDelta(remote.rxBytes, prev?.lastRxBytes ?? null);
+        const txDelta = computeDelta(remote.txBytes, prev?.lastTxBytes ?? null);
+        const online = isPeerOnline({
+          capturedAt: now,
+          handshakeUnix: remote.handshakeUnix,
+          rxDelta,
+          txDelta,
+        });
+        const kind = presenceTransition({
+          online,
+          previousOnline: previousPresenceOnline({
+            lastEventKind: lastEvent?.kind,
+            lastSampleOnline: prev?.lastOnline,
+          }),
+        });
 
-    const hostChanged = endpointHost(prev?.endpoint) !== endpointHost(remote.endpoint);
-    const eventGeo = snapshotGeo(prev, remote.endpoint);
-    const peer = await db.peer.upsert({
-      where: {
-        vpnInstanceId_publicKey: { vpnInstanceId: instance.id, publicKey: remote.publicKey },
-      },
-      update: {
-        vpnName: remote.vpnName,
-        allowedIps: remote.allowedIps,
-        endpoint: remote.endpoint,
-        ...(hostChanged
-          ? { endpointCountryName: null, endpointCityName: null, endpointOrganization: null }
-          : {}),
-        status: "ACTIVE",
-        lastSeenAt: now,
-        removedAt: null,
-      },
-      create: {
-        vpnInstanceId: instance.id,
-        publicKey: remote.publicKey,
-        vpnName: remote.vpnName,
-        allowedIps: remote.allowedIps,
-        endpoint: remote.endpoint,
-        status: "ACTIVE",
-        lastSeenAt: now,
-      },
-    });
+        rxDeltaSum += rxDelta;
+        txDeltaSum += txDelta;
+        if (online) onlineCount += 1;
 
-    const hourStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), now.getUTCHours()));
-    await db.$transaction([
-      db.peerSample.create({
-        data: {
+        const hostChanged = endpointHost(prev?.endpoint) !== endpointHost(remote.endpoint);
+        const eventGeo = snapshotGeo(prev, remote.endpoint);
+        const nextSparkline = pushSparkline(prev?.sparkline, sparklinePoint(rxDelta, txDelta));
+
+        const peer = await tx.peer.upsert({
+          where: {
+            vpnInstanceId_publicKey: { vpnInstanceId: instance.id, publicKey: remote.publicKey },
+          },
+          update: {
+            vpnName: remote.vpnName,
+            allowedIps: remote.allowedIps,
+            endpoint: remote.endpoint,
+            ...(hostChanged
+              ? { endpointCountryName: null, endpointCityName: null, endpointOrganization: null }
+              : {}),
+            status: "ACTIVE",
+            lastSeenAt: now,
+            removedAt: null,
+            lastCapturedAt: now,
+            lastRxBytes: remote.rxBytes,
+            lastTxBytes: remote.txBytes,
+            lastRxDelta: rxDelta,
+            lastTxDelta: txDelta,
+            lastHandshakeUnix: remote.handshakeUnix,
+            lastOnline: online,
+            sparkline: nextSparkline,
+          },
+          create: {
+            vpnInstanceId: instance.id,
+            publicKey: remote.publicKey,
+            vpnName: remote.vpnName,
+            allowedIps: remote.allowedIps,
+            endpoint: remote.endpoint,
+            status: "ACTIVE",
+            lastSeenAt: now,
+            lastCapturedAt: now,
+            lastRxBytes: remote.rxBytes,
+            lastTxBytes: remote.txBytes,
+            lastRxDelta: rxDelta,
+            lastTxDelta: txDelta,
+            lastHandshakeUnix: remote.handshakeUnix,
+            lastOnline: online,
+            sparkline: nextSparkline,
+          },
+        });
+
+        sampleRows.push({
           peerId: peer.id,
           capturedAt: now,
           rxBytes: remote.rxBytes,
@@ -608,91 +637,111 @@ async function persistPollUnlocked(
           txDelta,
           handshakeUnix: remote.handshakeUnix,
           online,
-        },
-      }),
-      db.peer.update({
-        where: { id: peer.id },
-        data: {
-          lastCapturedAt: now,
-          lastRxBytes: remote.rxBytes,
-          lastTxBytes: remote.txBytes,
-          lastRxDelta: rxDelta,
-          lastTxDelta: txDelta,
-          lastHandshakeUnix: remote.handshakeUnix,
-          lastOnline: online,
-          sparkline: pushSparkline(prev?.sparkline, sparklinePoint(rxDelta, txDelta)),
-        },
-      }),
-      ...(kind
-        ? [
-            db.peerPresenceEvent.create({
-              data: {
-                peerId: peer.id,
-                kind,
-                occurredAt: now,
-                endpoint: remote.endpoint,
-                ...eventGeo,
-              },
-            }),
-          ]
-        : []),
-      db.peerHourlySample.upsert({
-        where: { peerId_hourStart: { peerId: peer.id, hourStart } },
-        update: {
-          rxDelta: { increment: rxDelta },
-          txDelta: { increment: txDelta },
-          onlineSecs: { increment: online ? POLL_INTERVAL_SEC : 0 },
-          samples: { increment: 1 },
-        },
-        create: {
-          peerId: peer.id,
-          serverId,
-          hourStart,
-          rxDelta,
-          txDelta,
-          onlineSecs: online ? POLL_INTERVAL_SEC : 0,
-          samples: 1,
-        },
-      }),
-    ]);
+        });
+        if (kind) {
+          presenceRows.push({
+            peerId: peer.id,
+            kind,
+            occurredAt: now,
+            endpoint: remote.endpoint,
+            ...eventGeo,
+          });
+        }
+        hourlyWrites.push({ peerId: peer.id, rxDelta, txDelta, online });
 
-    if (!kind && remote.endpoint && lastEvent && !lastEvent.endpoint) {
-      const backfillGeo = snapshotGeo(peer, remote.endpoint);
-      await db.peerPresenceEvent.update({
-        where: { id: lastEvent.id },
-        data: { endpoint: remote.endpoint, ...backfillGeo },
+        if (!kind && remote.endpoint && lastEvent && !lastEvent.endpoint) {
+          const backfillGeo = snapshotGeo(peer, remote.endpoint);
+          presenceBackfills.push({
+            id: lastEvent.id,
+            endpoint: remote.endpoint,
+            ...backfillGeo,
+          });
+          lastEvent.endpoint = remote.endpoint;
+        }
+      }
+
+      if (sampleRows.length > 0) {
+        await tx.peerSample.createMany({ data: sampleRows });
+      }
+      if (presenceRows.length > 0) {
+        await tx.peerPresenceEvent.createMany({ data: presenceRows });
+      }
+      for (const backfill of presenceBackfills) {
+        await tx.peerPresenceEvent.update({
+          where: { id: backfill.id },
+          data: {
+            endpoint: backfill.endpoint,
+            countryName: backfill.countryName,
+            cityName: backfill.cityName,
+            organization: backfill.organization,
+          },
+        });
+      }
+      for (const item of hourlyWrites) {
+        await tx.peerHourlySample.upsert({
+          where: { peerId_hourStart: { peerId: item.peerId, hourStart } },
+          update: {
+            rxDelta: { increment: item.rxDelta },
+            txDelta: { increment: item.txDelta },
+            onlineSecs: { increment: item.online ? POLL_INTERVAL_SEC : 0 },
+            samples: { increment: 1 },
+          },
+          create: {
+            peerId: item.peerId,
+            serverId,
+            hourStart,
+            rxDelta: item.rxDelta,
+            txDelta: item.txDelta,
+            onlineSecs: item.online ? POLL_INTERVAL_SEC : 0,
+            samples: 1,
+          },
+        });
+      }
+
+      const removal = planPeerRemovals(existing, seen, peerListComplete);
+      if (removal.deleteIds.length > 0) {
+        await tx.peer.deleteMany({ where: { id: { in: removal.deleteIds } } });
+      }
+      if (removal.markRemovedIds.length > 0) {
+        await tx.peer.updateMany({
+          where: { id: { in: removal.markRemovedIds } },
+          data: { status: "REMOVED", removedAt: now, lastOnline: false },
+        });
+      }
+
+      await tx.serverSample.create({
+        data: {
+          serverId,
+          capturedAt: now,
+          running,
+          peerCount: parsed.peers.length,
+          onlineCount,
+          rxDelta: rxDeltaSum,
+          txDelta: txDeltaSum,
+        },
       });
-      lastEvent.endpoint = remote.endpoint;
-    }
-  }
+
+      if (serverUpdate) {
+        await tx.server.update({
+          where: { id: serverId },
+          data: serverUpdate,
+        });
+      }
+
+      return removal;
+    },
+    { timeout: 30_000 },
+  );
 
   if (!peerListComplete) {
     console.warn(`[collector] skip peer removal server=${serverId}: poll output has no closing marker`);
   }
-  const removal = planPeerRemovals(existing, seen, peerListComplete);
-  if (removal.deleteIds.length > 0) {
-    await db.peer.deleteMany({ where: { id: { in: removal.deleteIds } } });
-    console.info(`[collector] deleted peers server=${serverId} count=${removal.deleteIds.length}`);
+  if (removalSummary.deleteIds.length > 0) {
+    console.info(`[collector] deleted peers server=${serverId} count=${removalSummary.deleteIds.length}`);
   }
-  if (removal.markRemovedIds.length > 0) {
-    await db.peer.updateMany({
-      where: { id: { in: removal.markRemovedIds } },
-      data: { status: "REMOVED", removedAt: now, lastOnline: false },
-    });
-    console.info(`[collector] marked removed peers server=${serverId} count=${removal.markRemovedIds.length}`);
+  if (removalSummary.markRemovedIds.length > 0) {
+    console.info(`[collector] marked removed peers server=${serverId} count=${removalSummary.markRemovedIds.length}`);
   }
-
-  await db.serverSample.create({
-    data: {
-      serverId,
-      capturedAt: now,
-      running,
-      peerCount: parsed.peers.length,
-      onlineCount,
-      rxDelta: rxDeltaSum,
-      txDelta: txDeltaSum,
-    },
-  });
 }
 
 export async function pruneOldSamples() {
