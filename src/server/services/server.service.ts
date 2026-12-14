@@ -324,7 +324,7 @@ export async function deleteServer(id: string, userId: string): Promise<{ name: 
         entityId: id,
       },
     });
-  });
+  }, { timeout: 30_000 });
 
   if (snapshot.accessViaAwg) {
     await syncAwgRoutes().catch(logAwgSyncFailure);

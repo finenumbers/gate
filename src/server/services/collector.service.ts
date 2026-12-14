@@ -30,7 +30,7 @@ import { canCommitPoll, shouldRetrySshPoll } from "@/lib/ssh/errors";
 import { getSshSessionRegistry } from "@/lib/ssh/session-registry";
 import { isPeerOnline, presenceTransition, previousPresenceOnline } from "@/lib/presence";
 import { pushSparkline, sparklinePoint } from "@/lib/sparkline";
-import { POLL_DEADLINE_MS, POLL_INTERVAL_SEC, presenceCutoff, rawSampleCutoff } from "@/server/poll-defaults";
+import { auditCutoff, POLL_DEADLINE_MS, POLL_INTERVAL_SEC, presenceCutoff, rawSampleCutoff } from "@/server/poll-defaults";
 import { getPollerEpoch, getPollerLeaseExpiresAtMs, isPollerStopping } from "@/server/poller-runtime";
 import { displayPeerEndpoint } from "@/lib/utils";
 import { getServerSecret } from "@/server/services/identity.service";
@@ -697,9 +697,11 @@ async function persistPollUnlocked(
 
 export async function pruneOldSamples() {
   const settings = await ensureAppSettings();
-  const sampleCutoff = rawSampleCutoff();
-  const journalCutoff = presenceCutoff();
-  const hourlyCutoff = new Date(Date.now() - settings.hourlyRetentionDays * 24 * 60 * 60 * 1000);
+  const now = new Date();
+  const sampleCutoff = rawSampleCutoff(now.getTime());
+  const journalCutoff = presenceCutoff(now.getTime());
+  const auditCut = auditCutoff(now.getTime());
+  const hourlyCutoff = new Date(now.getTime() - settings.hourlyRetentionDays * 24 * 60 * 60 * 1000);
   const [peers, servers] = await Promise.all([
     db.peer.findMany({ select: { id: true } }),
     db.server.findMany({ select: { id: true } }),
@@ -713,5 +715,8 @@ export async function pruneOldSamples() {
   await db.peerPresenceEvent.deleteMany({ where: { occurredAt: { lt: journalCutoff } } });
   await db.peerHourlySample.deleteMany({ where: { hourStart: { lt: hourlyCutoff } } });
   await db.ipGeoCache.deleteMany({ where: { lookedUpAt: { lt: journalCutoff } } });
+  await db.auditEvent.deleteMany({ where: { createdAt: { lt: auditCut } } });
+  await db.session.deleteMany({ where: { expiresAt: { lt: now } } });
+  await db.verification.deleteMany({ where: { expiresAt: { lt: now } } });
 }
 

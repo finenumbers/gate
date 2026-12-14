@@ -8,6 +8,8 @@ export const POLL_DEADLINE_MS = 120_000;
 export const RAW_SAMPLE_RETENTION_HOURS = 48;
 /** Presence journal, geo enrich window, and ip geo cache. */
 export const PRESENCE_RETENTION_DAYS = 30;
+/** Audit log retention window. */
+export const AUDIT_RETENTION_DAYS = 90;
 export const SPARKLINE_SAMPLES = 192;
 
 export function rawSampleCutoff(nowMs = Date.now()): Date {
@@ -16,6 +18,10 @@ export function rawSampleCutoff(nowMs = Date.now()): Date {
 
 export function presenceCutoff(nowMs = Date.now()): Date {
   return new Date(nowMs - PRESENCE_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+}
+
+export function auditCutoff(nowMs = Date.now()): Date {
+  return new Date(nowMs - AUDIT_RETENTION_DAYS * 24 * 60 * 60 * 1000);
 }
 export const SESSION_MAX_AGE_MS = 30 * 60 * 1000;
 export const POLLER_LEASE_TTL_SEC = 45;
