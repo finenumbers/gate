@@ -309,7 +309,7 @@ export async function queryCheburcheck(
         return finish("keep", null);
       }
       const probe = await readProbeVotes(probeUrl, fetchImpl, options.signal, options.token);
-      statusCode = probe.statusCode ?? statusCode;
+      statusCode = probe.failed ? probe.statusCode : (probe.statusCode ?? statusCode);
       if (isProbeAuthDenied(probe.statusCode, probe.errorBody)) {
         return finish("keep", null, { summary: "probe-unauthorized" });
       }
@@ -323,7 +323,7 @@ export async function queryCheburcheck(
         return finish("keep", null, { summary: "probe-incomplete" });
       }
       if (probe.failed && probe.votes.length === 0 && !parsed.registryBlocked) {
-        return finish("keep", null);
+        return finish("keep", null, { summary: "probe-error" });
       }
       votes = probe.done ? dedupeProbeVotes(probe.votes) : probe.votes;
       responseCount = probe.done ? probe.responseCount : null;

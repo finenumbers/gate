@@ -351,6 +351,21 @@ test("queryCheburcheck keeps a failed probe when the registry is clear", async (
   assert.equal(outcome.statusCode, 503);
 });
 
+test("queryCheburcheck preserves null statusCode and probe-error summary when probe throws", async () => {
+  const outcome = await queryCheburcheck("vpn.example.com", {
+    fetchImpl: async (input) => {
+      const url = String(input);
+      if (url.includes("/api/v1/check")) {
+        return jsonResponse({ blocked: false, id: PROBE_ID });
+      }
+      throw new TypeError("fetch failed");
+    },
+  });
+  assert.equal(outcome.kind, "keep");
+  assert.equal(outcome.statusCode, null);
+  assert.equal(outcome.summary, "probe-error");
+});
+
 test("queryCheburcheck keeps a timeout or abort", async () => {
   const outcome = await queryCheburcheck("vpn.example.com", {
     fetchImpl: async () => {

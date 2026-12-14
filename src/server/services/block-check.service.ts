@@ -61,11 +61,14 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
       resolve();
       return;
     }
-    const timer = setTimeout(resolve, ms);
     const onAbort = () => {
       clearTimeout(timer);
       resolve();
     };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
@@ -102,6 +105,7 @@ function idsForHost(servers: ServerBlockRow[], host: string): string[] {
 
 async function persistVerdict(
   ids: string[],
+  host: string,
   status: "unrestricted" | "blocked",
   at: Date,
   sample: { tspuVotes: number | null; probeVotes: number | null },
@@ -110,7 +114,10 @@ async function persistVerdict(
     return;
   }
   await db.server.updateMany({
-    where: { id: { in: ids } },
+    where: {
+      id: { in: ids },
+      host: { equals: host, mode: "insensitive" },
+    },
     data: {
       lastBlockStatus: status,
       lastBlockCheckedAt: at,
@@ -155,7 +162,7 @@ async function checkHost(
   );
 
   if (outcome.kind === "verdict" && outcome.status) {
-    await persistVerdict(idsForHost(servers, host), outcome.status, new Date(next.checkedAt ?? Date.now()), {
+    await persistVerdict(idsForHost(servers, host), host, outcome.status, new Date(next.checkedAt ?? Date.now()), {
       tspuVotes: outcome.tspuVotes,
       probeVotes: outcome.probeVotes,
     });
@@ -195,16 +202,23 @@ async function refresh(startedEpoch: number | null, signal: AbortSignal, token: 
       select: { id: true, host: true, lastBlockStatus: true, lastBlockCheckedAt: true },
       orderBy: { name: "asc" },
     });
+    const currentSkippedKeys = new Set<string>();
     for (const server of servers) {
       if (canQueryBlockCheckHost(server.host)) {
         continue;
       }
       const key = blockCheckHostKey(server.host);
+      currentSkippedKeys.add(key);
       if (skippedHosts.has(key)) {
         continue;
       }
       skippedHosts.add(key);
       console.info(`[block-check] host skipped reason=not-public host=${key}`);
+    }
+    for (const key of [...skippedHosts]) {
+      if (!currentSkippedKeys.has(key)) {
+        skippedHosts.delete(key);
+      }
     }
     const hosts = [
       ...new Set(
