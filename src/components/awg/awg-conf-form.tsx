@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { deleteAwgConfAction, saveAwgConfAction } from "@/server/actions/awg";
@@ -10,35 +10,54 @@ const MAX_BYTES = 16 * 1024;
 
 export function AwgConfForm({ configured }: { configured: boolean }) {
   const router = useRouter();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [conf, setConf] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  function resetInputs() {
+    setConf("");
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  }
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLoading(true);
     setError(null);
-    const result = await saveAwgConfAction(new FormData(event.currentTarget));
-    setLoading(false);
-    if (!result.ok) {
-      setError(result.error);
-      return;
+    const formData = new FormData(event.currentTarget);
+    try {
+      const result = await saveAwgConfAction(formData);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      resetInputs();
+      router.refresh();
+    } catch {
+      setError("Не удалось применить конфиг AmneziaWG");
+    } finally {
+      setLoading(false);
     }
-    setConf("");
-    router.refresh();
   }
 
   async function onDelete() {
     setLoading(true);
     setError(null);
-    const result = await deleteAwgConfAction();
-    setLoading(false);
-    if (!result.ok) {
-      setError(result.error);
-      return;
+    try {
+      const result = await deleteAwgConfAction();
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      resetInputs();
+      router.refresh();
+    } catch {
+      setError("Не удалось отключить AmneziaWG");
+    } finally {
+      setLoading(false);
     }
-    setConf("");
-    router.refresh();
   }
 
   return (
@@ -48,6 +67,7 @@ export function AwgConfForm({ configured }: { configured: boolean }) {
           Файл из AmneziaVPN
         </label>
         <input
+          ref={fileInputRef}
           id="awg-file"
           type="file"
           accept=".conf,text/plain"
@@ -61,10 +81,15 @@ export function AwgConfForm({ configured }: { configured: boolean }) {
               setError("Файл конфига больше 16 КБ");
               return;
             }
-            void file.text().then((text) => {
-              setConf(text);
-              setError(null);
-            });
+            void file
+              .text()
+              .then((text) => {
+                setConf(text);
+                setError(null);
+              })
+              .catch(() => {
+                setError("Не удалось прочитать файл конфига");
+              });
           }}
         />
         <p className="text-sm text-muted-foreground">

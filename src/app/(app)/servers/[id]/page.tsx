@@ -150,9 +150,10 @@ export default async function ServerPage({
           </p>
         </div>
         <div className="flex shrink-0 gap-2">
-          {server.connection === "SSH" && server.sshUsername && server.sshAuthMethod ? (
+          {server.connection === "LOCAL_DOCKER" || (server.connection === "SSH" && server.sshUsername && server.sshAuthMethod) ? (
             <ServerSettingsDialog
               serverId={server.id}
+              connection={server.connection}
               username={server.sshUsername}
               authMethod={server.sshAuthMethod}
               host={server.host}

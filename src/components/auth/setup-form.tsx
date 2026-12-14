@@ -22,20 +22,26 @@ export function SetupForm() {
     const name = String(form.get("name") ?? "");
     const email = String(form.get("email") ?? "");
     const password = String(form.get("password") ?? "");
-    const created = await signUp.email({ name, email, password });
-    if (created.error) {
+    try {
+      const created = await signUp.email({ name, email, password });
+      if (created.error) {
+        setError(created.error.message ?? "Не удалось создать учётную запись");
+        return;
+      }
+      if (!created.data?.token) {
+        const signed = await signIn.email({ email, password });
+        if (signed.error) {
+          setError(signed.error.message ?? "Аккаунт создан, но вход не выполнен");
+          return;
+        }
+      }
+      router.push("/");
+      router.refresh();
+    } catch {
+      setError("Ошибка сети при создании учётной записи");
+    } finally {
       setLoading(false);
-      setError(created.error.message ?? "Не удалось создать учётную запись");
-      return;
     }
-    const signed = await signIn.email({ email, password });
-    setLoading(false);
-    if (signed.error) {
-      setError(signed.error.message ?? "Аккаунт создан, но вход не выполнен");
-      return;
-    }
-    router.push("/");
-    router.refresh();
   }
 
   return (

@@ -25,6 +25,11 @@ export const auth = betterAuth({
     window: 60,
     max: 10,
   },
+  advanced: {
+    ipAddress: {
+      ipAddressHeaders: ["x-real-ip", "x-forwarded-for"],
+    },
+  },
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
       if (ctx.path !== "/sign-up/email") {
@@ -52,22 +57,30 @@ export const auth = betterAuth({
     session: {
       create: {
         after: async (session) => {
-          await createAuditEvent({
-            userId: session.userId,
-            action: "LOGIN",
-            entityType: "session",
-            entityId: session.id,
-          });
+          try {
+            await createAuditEvent({
+              userId: session.userId,
+              action: "LOGIN",
+              entityType: "session",
+              entityId: session.id,
+            });
+          } catch (error) {
+            console.error("[auth] failed to record LOGIN audit event", error);
+          }
         },
       },
       delete: {
         after: async (session) => {
-          await createAuditEvent({
-            userId: session.userId,
-            action: "LOGOUT",
-            entityType: "session",
-            entityId: session.id,
-          });
+          try {
+            await createAuditEvent({
+              userId: session.userId,
+              action: "LOGOUT",
+              entityType: "session",
+              entityId: session.id,
+            });
+          } catch (error) {
+            console.error("[auth] failed to record LOGOUT audit event", error);
+          }
         },
       },
     },

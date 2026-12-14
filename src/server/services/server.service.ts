@@ -370,7 +370,17 @@ export async function updateServerAccess(serverId: string, input: ServerAccessIn
           host: input.host,
           port: input.port,
           accessViaAwg: input.accessViaAwg,
-          ...(input.host === server.host ? {} : { resolvedIps: null }),
+          ...(input.host === server.host
+            ? {}
+            : {
+                resolvedIps: null,
+                lastBlockStatus: null,
+                lastBlockCheckedAt: null,
+                lastBlockTspuVotes: null,
+                lastBlockProbeVotes: null,
+                lastIcmpRttMs: null,
+                lastIcmpAt: null,
+              }),
           ...(sameTarget
             ? {}
             : {
@@ -396,6 +406,43 @@ export async function updateServerAccess(serverId: string, input: ServerAccessIn
   } finally {
     await syncAwgRoutes().catch(logAwgSyncFailure);
   }
+}
+
+export async function updateLocalServerHost(serverId: string, host: string, userId: string) {
+  const server = await db.server.findUnique({ where: { id: serverId } });
+  if (!server || server.connection !== "LOCAL_DOCKER") {
+    throw new Error("Адрес этого сервера нельзя изменить здесь");
+  }
+  if (host === server.host) {
+    return;
+  }
+  try {
+    await db.server.update({
+      where: { id: serverId },
+      data: {
+        host,
+        resolvedIps: null,
+        lastBlockStatus: null,
+        lastBlockCheckedAt: null,
+        lastBlockTspuVotes: null,
+        lastBlockProbeVotes: null,
+        lastIcmpRttMs: null,
+        lastIcmpAt: null,
+      },
+    });
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      throw new Error("Сервер с таким хостом и портом уже добавлен");
+    }
+    throw error;
+  }
+  await createAuditEvent({
+    userId,
+    action: "SERVER_UPDATED",
+    entityType: "server",
+    entityId: serverId,
+    metadata: { host, connection: "LOCAL_DOCKER" },
+  });
 }
 
 export type TrafficDirectionTotals = { rx: bigint; tx: bigint };

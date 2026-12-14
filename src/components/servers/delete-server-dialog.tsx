@@ -24,15 +24,24 @@ export function DeleteServerDialog({ serverId, serverName }: { serverId: string;
   async function onConfirm() {
     setLoading(true);
     setError(null);
-    const result = await deleteServerAction(serverId);
-    if (!result.ok) {
-      setLoading(false);
-      setError(result.error);
-      return;
+    let redirected = false;
+    try {
+      const result = await deleteServerAction(serverId);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      redirected = true;
+      const name = result.data?.name || serverName;
+      router.push(`/?deleted=${encodeURIComponent(name)}`);
+      router.refresh();
+    } catch {
+      setError("Не удалось удалить");
+    } finally {
+      if (!redirected) {
+        setLoading(false);
+      }
     }
-    const name = result.data?.name || serverName;
-    router.push(`/?deleted=${encodeURIComponent(name)}`);
-    router.refresh();
   }
 
   return (

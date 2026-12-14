@@ -5,9 +5,9 @@ import { revalidatePath } from "next/cache";
 
 import { requireSession } from "@/lib/session";
 import { parseSshAuthFromFormData } from "@/lib/validations/identity";
-import { localServerSchema, serverAccessSchema, serverSchema } from "@/lib/validations/server";
+import { localServerHostSchema, localServerSchema, serverAccessSchema, serverSchema } from "@/lib/validations/server";
 import { updateServerSsh } from "@/server/services/identity.service";
-import { createAndOnboardServer, deleteServer, updateServerAccess } from "@/server/services/server.service";
+import { createAndOnboardServer, deleteServer, updateLocalServerHost, updateServerAccess } from "@/server/services/server.service";
 import type { ActionResult } from "@/types/action-result";
 
 function prismaTarget(error: Prisma.PrismaClientKnownRequestError): string {
@@ -99,9 +99,28 @@ export async function updateServerAccessAction(id: string, formData: FormData): 
     await updateServerAccess(id, parsed.data, session.user.id);
     revalidatePath(`/servers/${id}`);
     revalidatePath("/");
+    revalidatePath("/awg");
     return { ok: true };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Не удалось сохранить доступ" };
+  }
+}
+
+export async function updateLocalServerHostAction(id: string, formData: FormData): Promise<ActionResult> {
+  const session = await requireSession();
+  const parsed = localServerHostSchema.safeParse({
+    host: formData.get("host"),
+  });
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Проверьте адрес" };
+  }
+  try {
+    await updateLocalServerHost(id, parsed.data.host, session.user.id);
+    revalidatePath(`/servers/${id}`);
+    revalidatePath("/");
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : "Не удалось сохранить адрес" };
   }
 }
 

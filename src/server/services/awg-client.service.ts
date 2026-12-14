@@ -15,29 +15,43 @@ import { decryptUtf8, encryptUtf8 } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { createAuditEvent } from "@/server/services/audit.service";
 
+const AWG_NAV_CACHE_TTL_MS = 5_000;
+let awgNavCache: { state: AwgNavState; expiresAt: number } | null = null;
+
+function invalidateAwgNavCache() {
+  awgNavCache = null;
+}
+
 function errorText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
 export async function getAwgNavState(): Promise<AwgNavState> {
+  const now = Date.now();
+  if (awgNavCache && awgNavCache.expiresAt > now) {
+    return awgNavCache.state;
+  }
   const row = await db.awgClientConfig.findUnique({
     where: { id: "default" },
     select: { applyError: true },
   });
+  let nextState: AwgNavState;
   if (!row) {
-    return "off";
+    nextState = "off";
+  } else {
+    const status = await fetchAwgStatus(500);
+    if (!status) {
+      nextState = "unreachable";
+    } else if (row.applyError || status.applyError || !status.up) {
+      nextState = "down";
+    } else if (!status.handshakeAt || Date.now() / 1000 - status.handshakeAt > AWG_HANDSHAKE_FRESH_SEC) {
+      nextState = "idle";
+    } else {
+      nextState = "up";
+    }
   }
-  const status = await fetchAwgStatus(500);
-  if (!status) {
-    return "unreachable";
-  }
-  if (row.applyError || status.applyError || !status.up) {
-    return "down";
-  }
-  if (!status.handshakeAt || Date.now() / 1000 - status.handshakeAt > AWG_HANDSHAKE_FRESH_SEC) {
-    return "idle";
-  }
-  return "up";
+  awgNavCache = { state: nextState, expiresAt: Date.now() + AWG_NAV_CACHE_TTL_MS };
+  return nextState;
 }
 
 export async function getAwgClientView(): Promise<{
@@ -65,11 +79,6 @@ export async function getAwgClientView(): Promise<{
       routes: null,
     };
   }
-  try {
-    await syncAwgRoutes();
-  } catch (error) {
-    console.error(`[awg] sync before route list failed: ${errorText(error, "ошибка AWG")}`);
-  }
   const [status, listed] = await Promise.all([fetchAwgStatus(1500), fetchAwgRoutes()]);
   return {
     configured: true,
@@ -89,6 +98,17 @@ export async function saveAwgClientConf(text: string, userId: string): Promise<v
   const parsed = parseAwgConf(normalized);
   const configHash = hashAwgConf(normalized);
   const blob = encryptUtf8(normalized);
+  const previous = await db.awgClientConfig.findUnique({ where: { id: "default" } });
+  try {
+    await applyAwgAgentConf(normalized);
+  } catch (error) {
+    const message = errorText(error, "Не удалось применить конфиг AmneziaWG");
+    if (previous) {
+      await applyAwgAgentConf(decryptUtf8(previous)).catch(() => undefined);
+    }
+    invalidateAwgNavCache();
+    throw new Error(message);
+  }
   const data = {
     ...blob,
     configHash,
@@ -105,13 +125,7 @@ export async function saveAwgClientConf(text: string, userId: string): Promise<v
     create: { id: "default", ...data },
     update: data,
   });
-  try {
-    await applyAwgAgentConf(normalized);
-  } catch (error) {
-    const message = errorText(error, "Не удалось применить конфиг AmneziaWG");
-    await db.awgClientConfig.update({ where: { id: "default" }, data: { applyError: message } });
-    throw new Error(message);
-  }
+  invalidateAwgNavCache();
   await createAuditEvent({
     userId,
     action: "AWG_CONFIG_UPDATED",
@@ -127,8 +141,13 @@ export async function deleteAwgClientConf(userId: string): Promise<void> {
   if (!row) {
     return;
   }
+  try {
+    await clearAwgAgent();
+  } catch (error) {
+    console.warn(`[awg] clear before delete failed: ${errorText(error, "ошибка AWG")}`);
+  }
   await db.awgClientConfig.delete({ where: { id: "default" } });
-  await clearAwgAgent();
+  invalidateAwgNavCache();
   await createAuditEvent({
     userId,
     action: "AWG_CONFIG_DELETED",

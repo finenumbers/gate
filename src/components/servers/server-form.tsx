@@ -20,14 +20,20 @@ export function ServerForm() {
     event.preventDefault();
     setLoading(true);
     setError(null);
-    const result = await createServerAction(new FormData(event.currentTarget));
-    setLoading(false);
-    if (!result.ok) {
-      setError(result.error);
-      return;
+    const formData = new FormData(event.currentTarget);
+    try {
+      const result = await createServerAction(formData);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      router.push(result.data ? `/servers/${result.data.id}` : "/");
+      router.refresh();
+    } catch {
+      setError("Не удалось подключить сервер");
+    } finally {
+      setLoading(false);
     }
-    router.push(result.data ? `/servers/${result.data.id}` : "/");
-    router.refresh();
   }
 
   return (

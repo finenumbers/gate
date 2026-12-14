@@ -21,3 +21,13 @@ test("local mode rejects loopback and accepts a public host", () => {
   assert.equal(localServerSchema.safeParse({ name: "vpn", host: "vpn.example.com" }).success, true);
   assert.equal(localServerSchema.safeParse({ name: "vpn", host: "10.0.0.8" }).success, true);
 });
+
+test("trims server name and rejects whitespace-only names", () => {
+  const blank = serverSchema.safeParse({ name: "   ", host: "vpn.example.com", port: 22 });
+  assert.equal(blank.success, false);
+  const trimmed = serverSchema.safeParse({ name: "  EU-1  ", host: "vpn.example.com", port: 22 });
+  assert.equal(trimmed.success, true);
+  if (trimmed.success) {
+    assert.equal(trimmed.data.name, "EU-1");
+  }
+});

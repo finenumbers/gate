@@ -8,7 +8,7 @@ import { POLL_INTERVAL_SEC } from "@/server/poll-defaults";
 const INTERVAL_MS = POLL_INTERVAL_SEC * 1000;
 
 function canRefresh(pathname: string): boolean {
-  if (pathname === "/servers/new") {
+  if (pathname === "/servers/new" || pathname === "/awg") {
     return false;
   }
   if (typeof document === "undefined") {
@@ -18,6 +18,10 @@ function canRefresh(pathname: string): boolean {
     return false;
   }
   if (document.querySelector("dialog[open]")) {
+    return false;
+  }
+  const active = document.activeElement;
+  if (active && active.closest("form") && active.matches("input, textarea, select")) {
     return false;
   }
   return true;

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { isLoopbackIp } from "@/lib/net/ip-classify";
 import { isSafeProbeHost } from "@/lib/net/probe-host";
 
-const serverName = z.string().min(1, "Укажите название").max(80);
+const serverName = z.string().trim().min(1, "Укажите название").max(80);
 const serverHost = z
   .string()
   .trim()
@@ -45,6 +45,11 @@ export const localServerSchema = z.object({
   host: serverHost.refine((host) => !isLoopbackProbeHost(host), "Укажите публичный адрес сервера, не localhost"),
 });
 
+export const localServerHostSchema = z.object({
+  host: localServerSchema.shape.host,
+});
+
 export type ServerInput = z.infer<typeof serverSchema>;
 export type ServerAccessInput = z.infer<typeof serverAccessSchema>;
 export type LocalServerInput = z.infer<typeof localServerSchema>;
+export type LocalServerHostInput = z.infer<typeof localServerHostSchema>;

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { useState } from "react";
 
 import { signOut } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";
@@ -43,6 +44,7 @@ function navItemClass(active: boolean) {
 export function AppSidebar({ servers, awgState }: { servers: NavServer[]; awgState: AwgNavState }) {
   const pathname = usePathname();
   const router = useRouter();
+  const [signingOut, setSigningOut] = useState(false);
 
   return (
     <aside className="sticky top-0 flex h-svh w-max shrink-0 flex-col self-start border-r bg-card px-3 py-4">
@@ -109,11 +111,17 @@ export function AppSidebar({ servers, awgState }: { servers: NavServer[]; awgSta
             </Link>
             <button
               type="button"
+              disabled={signingOut}
               className={navItemClass(false)}
               onClick={async () => {
-                await signOut();
-                router.push("/login");
-                router.refresh();
+                setSigningOut(true);
+                try {
+                  await signOut();
+                  router.push("/login");
+                  router.refresh();
+                } finally {
+                  setSigningOut(false);
+                }
               }}
             >
               Выйти

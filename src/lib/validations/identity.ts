@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const sshAuthSchema = z
   .object({
-    username: z.string().min(1, "Укажите SSH-пользователя").max(64),
+    username: z.string().trim().min(1, "Укажите SSH-пользователя").max(64),
     authMethod: z.enum(["PASSWORD", "PRIVATE_KEY", "PRIVATE_KEY_WITH_PASSPHRASE"]),
     password: z.string().optional(),
     privateKey: z.string().optional(),
@@ -22,7 +22,7 @@ export const sshAuthSchema = z
 
 export const sshAuthUpdateSchema = z
   .object({
-    username: z.string().min(1, "Укажите SSH-пользователя").max(64),
+    username: z.string().trim().min(1, "Укажите SSH-пользователя").max(64),
     authMethod: z.enum(["PASSWORD", "PRIVATE_KEY", "PRIVATE_KEY_WITH_PASSPHRASE"]),
     password: z.string().optional(),
     privateKey: z.string().optional(),
@@ -31,6 +31,13 @@ export const sshAuthUpdateSchema = z
   .superRefine((value, ctx) => {
     const hasSecret = Boolean(value.password || value.privateKey);
     if (!hasSecret) {
+      if (value.passphrase) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["privateKey"],
+          message: "Укажите закрытый ключ вместе с новым паролем ключа",
+        });
+      }
       return;
     }
     if (value.authMethod === "PASSWORD" && !value.password) {

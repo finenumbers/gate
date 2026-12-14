@@ -26,14 +26,20 @@ export function ServerIdentityForm({
     event.preventDefault();
     setLoading(true);
     setError(null);
-    const result = await updateServerSshAction(serverId, new FormData(event.currentTarget));
-    setLoading(false);
-    if (!result.ok) {
-      setError(result.error);
-      return;
+    const formData = new FormData(event.currentTarget);
+    try {
+      const result = await updateServerSshAction(serverId, formData);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      router.refresh();
+      onSaved?.();
+    } catch {
+      setError("Не удалось сохранить доступ");
+    } finally {
+      setLoading(false);
     }
-    router.refresh();
-    onSaved?.();
   }
 
   return (

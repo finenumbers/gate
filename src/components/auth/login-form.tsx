@@ -21,17 +21,22 @@ export function LoginForm() {
     setLoading(true);
     setError(null);
     const form = new FormData(event.currentTarget);
-    const result = await signIn.email({
-      email: String(form.get("email") ?? ""),
-      password: String(form.get("password") ?? ""),
-    });
-    setLoading(false);
-    if (result.error) {
-      setError(result.error.message ?? "Неверный логин или пароль");
-      return;
+    try {
+      const result = await signIn.email({
+        email: String(form.get("email") ?? ""),
+        password: String(form.get("password") ?? ""),
+      });
+      if (result.error) {
+        setError(result.error.message ?? "Неверный логин или пароль");
+        return;
+      }
+      router.push(safeCallbackUrl(searchParams.get("callbackUrl")));
+      router.refresh();
+    } catch {
+      setError("Ошибка сети при входе");
+    } finally {
+      setLoading(false);
     }
-    router.push(safeCallbackUrl(searchParams.get("callbackUrl")));
-    router.refresh();
   }
 
   return (
