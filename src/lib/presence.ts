@@ -57,7 +57,7 @@ function handshakeSnapshot(
     return { handshakeAgeSec: null, sessionLeftSec: null };
   }
   const capturedSec = Math.floor(capturedAt.getTime() / 1000);
-  const handshakeAgeSec = capturedSec - Number(handshake);
+  const handshakeAgeSec = Math.max(0, capturedSec - Number(handshake));
   const sessionAlive = handshakeAgeSec <= ONLINE_THRESHOLD_SEC;
   return {
     handshakeAgeSec,

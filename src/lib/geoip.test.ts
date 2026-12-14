@@ -43,7 +43,12 @@ test("isLookupableIp skips private, loopback, link-local and ULA", () => {
   assert.equal(isLookupableIp("256.1.1.1"), false);
   assert.equal(isLookupableIp("::1"), false);
   assert.equal(isLookupableIp("fe80::1"), false);
+  assert.equal(isLookupableIp("fe81::1"), false);
   assert.equal(isLookupableIp("fd12:3456::1"), false);
+  assert.equal(isLookupableIp("::"), false);
+  assert.equal(isLookupableIp("::ffff:7f00:1"), false);
+  assert.equal(isLookupableIp("100.64.0.1"), false);
+  assert.equal(isLookupableIp("fc::1"), true);
   assert.equal(isLookupableIp("2001:db8::1"), true);
   assert.equal(isLookupableIp("not-an-ip"), false);
 });

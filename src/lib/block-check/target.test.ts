@@ -20,6 +20,10 @@ test("canQueryBlockCheckHost rejects private, CGNAT, and metadata addresses", ()
   assert.equal(canQueryBlockCheckHost("vpn.internal"), false);
   assert.equal(canQueryBlockCheckHost("fd12::1"), false);
   assert.equal(canQueryBlockCheckHost("::1"), false);
+  assert.equal(canQueryBlockCheckHost("::"), false);
+  assert.equal(canQueryBlockCheckHost("fe81::1"), false);
+  assert.equal(canQueryBlockCheckHost("::ffff:7f00:1"), false);
+  assert.equal(canQueryBlockCheckHost("fc::1"), true);
 });
 
 test("blockCheckHostKey lowercases and trims", () => {

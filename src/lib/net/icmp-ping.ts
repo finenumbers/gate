@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
-import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
+import { resolveHostIps } from "@/lib/net/host-ip";
 import { isSafeProbeHost } from "@/lib/net/probe-host";
 import { ICMP_PING_DEADLINE_SEC, ICMP_PROCESS_TIMEOUT_MS } from "@/server/poll-defaults";
 
@@ -23,22 +23,37 @@ export function parsePingRttMs(stdout: string): number | null {
   return Math.round(value);
 }
 
+export function pingBinaryFor(platform: NodeJS.Platform, ip: string): string {
+  return platform === "darwin" && isIP(ip) === 6 ? "ping6" : "ping";
+}
+
 export function pingArgsFor(platform: NodeJS.Platform, ip: string): string[] {
+  const isV6 = isIP(ip) === 6;
   if (platform === "darwin") {
+    if (isV6) {
+      return ["-n", "-c", "1", ip];
+    }
     return ["-n", "-c", "1", "-W", String(ICMP_PING_DEADLINE_SEC * 1000), ip];
+  }
+  if (isV6) {
+    return ["-6", "-n", "-c", "1", "-W", String(ICMP_PING_DEADLINE_SEC), ip];
   }
   return ["-n", "-c", "1", "-W", String(ICMP_PING_DEADLINE_SEC), ip];
 }
 
 export async function resolveProbeAddress(host: string): Promise<string> {
-  if (!isSafeProbeHost(host)) {
+  const trimmed = host.trim();
+  if (!isSafeProbeHost(trimmed)) {
     throw Object.assign(new Error("invalid-host"), { kind: "invalid-host" as const });
   }
-  if (isIP(host.trim())) {
-    return host.trim();
+  if (isIP(trimmed)) {
+    return trimmed;
   }
-  const { address } = await lookup(host.trim());
-  return address;
+  const resolved = await resolveHostIps(trimmed);
+  if (resolved.kind !== "ok" || resolved.ips.length === 0) {
+    throw Object.assign(new Error("dns"), { kind: "dns" as const });
+  }
+  return resolved.ips.find((ip) => isIP(ip) === 4) ?? resolved.ips[0]!;
 }
 
 export function classifyIcmpFailure(input: {
@@ -77,10 +92,11 @@ export function pingAddress(ip: string, options?: { platform?: NodeJS.Platform; 
 
   const platform = options?.platform ?? process.platform;
   const timeoutMs = options?.timeoutMs ?? ICMP_PROCESS_TIMEOUT_MS;
+  const binary = pingBinaryFor(platform, ip);
   const args = pingArgsFor(platform, ip);
 
   return new Promise((resolve) => {
-    const child = spawn("ping", args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     let settled = false;

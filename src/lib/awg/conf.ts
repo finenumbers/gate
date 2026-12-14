@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 
+import { ipInCidr, isPrivateOrReservedIp, sameIp } from "@/lib/net/ip-classify";
+
+export { ipInCidr, sameIp };
+
 import { isSafeProbeHost } from "@/lib/net/probe-host";
 
 export const AWG_CONF_MAX_BYTES = 16 * 1024;
@@ -262,76 +266,5 @@ export function isCidr(value: string): boolean {
 }
 
 export function isPrivateIp(ip: string): boolean {
-  const kind = isIP(ip);
-  if (kind === 4) {
-    return (
-      ipInCidr(ip, "10.0.0.0/8") ||
-      ipInCidr(ip, "172.16.0.0/12") ||
-      ipInCidr(ip, "192.168.0.0/16") ||
-      ipInCidr(ip, "127.0.0.0/8") ||
-      ipInCidr(ip, "169.254.0.0/16") ||
-      ipInCidr(ip, "100.64.0.0/10")
-    );
-  }
-  if (kind === 6) {
-    return ip === "::1" || ipInCidr(ip, "fc00::/7") || ipInCidr(ip, "fe80::/10");
-  }
-  return false;
-}
-
-export function ipInCidr(ip: string, cidr: string): boolean {
-  if (!isCidr(cidr)) {
-    return false;
-  }
-  const [network, prefixRaw] = cidr.split("/");
-  const prefix = Number(prefixRaw);
-  const kind = isIP(ip);
-  if (!network || kind === 0 || isIP(network) !== kind) {
-    return false;
-  }
-  if (kind === 4) {
-    const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
-    return (ipv4ToInt(ip) & mask) === (ipv4ToInt(network) & mask);
-  }
-  if (prefix === 0) {
-    return true;
-  }
-  const shift = 128n - BigInt(prefix);
-  return (ipv6ToBigInt(ip) >> shift) === (ipv6ToBigInt(network) >> shift);
-}
-
-export function sameIp(a: string, b: string): boolean {
-  const kind = isIP(a);
-  if (kind === 0 || kind !== isIP(b)) {
-    return false;
-  }
-  if (kind === 4) {
-    return ipv4ToInt(a) === ipv4ToInt(b);
-  }
-  return ipv6ToBigInt(a) === ipv6ToBigInt(b);
-}
-
-function ipv4ToInt(ip: string): number {
-  const parts = ip.split(".").map(Number);
-  return (((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0);
-}
-
-function ipv6ToBigInt(ip: string): bigint {
-  let value = ip.toLowerCase();
-  if (value.includes(".")) {
-    const lastColon = value.lastIndexOf(":");
-    const [a, b, c, d] = value
-      .slice(lastColon + 1)
-      .split(".")
-      .map(Number);
-    const hi = ((a << 8) | b).toString(16);
-    const lo = ((c << 8) | d).toString(16);
-    value = `${value.slice(0, lastColon)}:${hi}:${lo}`;
-  }
-  const halves = value.split("::");
-  const head = halves[0] ? halves[0].split(":") : [];
-  const tail = halves.length > 1 && halves[1] ? halves[1].split(":") : [];
-  const missing = 8 - head.length - tail.length;
-  const parts = [...head, ...Array.from({ length: Math.max(missing, 0) }, () => "0"), ...tail];
-  return parts.reduce((acc, part) => (acc << 16n) + BigInt(Number.parseInt(part || "0", 16)), 0n);
+  return isPrivateOrReservedIp(ip);
 }

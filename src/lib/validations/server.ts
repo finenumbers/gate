@@ -1,7 +1,6 @@
-import { isIP } from "node:net";
-
 import { z } from "zod";
 
+import { isLoopbackIp } from "@/lib/net/ip-classify";
 import { isSafeProbeHost } from "@/lib/net/probe-host";
 
 const serverName = z.string().min(1, "Укажите название").max(80);
@@ -38,14 +37,7 @@ export function isLoopbackProbeHost(host: string): boolean {
   if (value === "localhost" || value === "localhost.localdomain") {
     return true;
   }
-  const kind = isIP(value);
-  if (kind === 4) {
-    return Number(value.split(".")[0]) === 127;
-  }
-  if (kind === 6) {
-    return value === "::1" || value === "0:0:0:0:0:0:0:1" || value.startsWith("::ffff:127.");
-  }
-  return false;
+  return isLoopbackIp(value);
 }
 
 export const localServerSchema = z.object({

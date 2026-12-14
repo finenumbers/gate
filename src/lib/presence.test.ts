@@ -30,6 +30,18 @@ test("peerPresence: fresh handshake is online", () => {
   assert.equal(presence.activity, "session");
 });
 
+test("peerPresence: clamps handshakeAgeSec to 0 when remote clock is ahead", () => {
+  const capturedAt = new Date(NOW - 15_000);
+  const presence = peerPresence({
+    status: "ACTIVE",
+    capturedAt,
+    handshakeUnix: BigInt(Math.floor(capturedAt.getTime() / 1000) + 12),
+    nowMs: NOW,
+  });
+  assert.equal(presence.handshakeAgeSec, 0);
+  assert.equal(presence.sessionLeftSec, 180);
+});
+
 test("peerPresence: handshake 70s old without traffic is session", () => {
   const capturedAt = new Date(NOW - 15_000);
   const presence = peerPresence({

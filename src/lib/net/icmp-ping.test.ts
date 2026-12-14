@@ -17,6 +17,7 @@ test("parses Linux and Darwin ping RTT", () => {
 test("builds platform-specific ping args without a shell", () => {
   assert.deepEqual(pingArgsFor("linux", "1.1.1.1"), ["-n", "-c", "1", "-W", "2", "1.1.1.1"]);
   assert.deepEqual(pingArgsFor("darwin", "1.1.1.1"), ["-n", "-c", "1", "-W", "2000", "1.1.1.1"]);
+  assert.deepEqual(pingArgsFor("linux", "2606:4700:4700::1111"), ["-6", "-n", "-c", "1", "-W", "2", "2606:4700:4700::1111"]);
 });
 
 test("classifies missing binary and permission as permanent", () => {
