@@ -199,4 +199,18 @@ test("keeps only a private DNS address inside AllowedIPs", () => {
   assert.equal(privateDnsRoute({ dnsHost: "1.1.1.1", allowedIps: ["0.0.0.0/0"] }, []), null);
   assert.equal(privateDnsRoute({ dnsHost: "10.8.1.1", allowedIps: ["10.9.0.0/24"] }, []), null);
   assert.equal(privateDnsRoute({ dnsHost: "10.8.1.1", allowedIps: ["0.0.0.0/0"] }, ["10.8.1.1"]), null);
+  assert.equal(privateDnsRoute({ dnsHost: "fd00:0000::53", allowedIps: ["::/0"] }, ["fd00::53"]), null);
+});
+
+test("rejects IPv6 endpoint match across compressed and expanded forms", () => {
+  const choice = chooseRouteIp({
+    resolved: ["2001:0db8::1"],
+    endpointIps: ["2001:db8::1"],
+    allowedIps: ["::/0"],
+    families: [6],
+  });
+  assert.equal(choice.ok, false);
+  if (!choice.ok) {
+    assert.match(choice.error, /endpoint/);
+  }
 });

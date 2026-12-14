@@ -16,10 +16,9 @@ export function chooseRouteIp(input: {
   if (ips.length === 0) {
     return { ok: false, error: "Имя не резолвится" };
   }
-  const endpoints = new Set(input.endpointIps);
   const usable = ips.filter((ip) => {
     const family = isIP(ip) as 4 | 6;
-    return input.families.includes(family) && !endpoints.has(ip) && input.allowedIps.some((cidr) => ipInCidr(ip, cidr));
+    return input.families.includes(family) && !containsIp(input.endpointIps, ip) && input.allowedIps.some((cidr) => ipInCidr(ip, cidr));
   });
   if (input.previousIp && isIP(input.previousIp) !== 0 && usable.some((ip) => sameIp(ip, input.previousIp!))) {
     return { ok: true, ip: input.previousIp, prefix: isIP(input.previousIp) === 4 ? 32 : 128 };
@@ -28,7 +27,7 @@ export function chooseRouteIp(input: {
   if (chosen) {
     return { ok: true, ip: chosen, prefix: isIP(chosen) === 4 ? 32 : 128 };
   }
-  if (ips.some((ip) => endpoints.has(ip))) {
+  if (ips.some((ip) => containsIp(input.endpointIps, ip))) {
     return { ok: false, error: "Адрес узла совпадает с endpoint туннеля" };
   }
   if (ips.every((ip) => !input.families.includes(isIP(ip) as 4 | 6))) {
@@ -39,7 +38,7 @@ export function chooseRouteIp(input: {
 
 export function privateDnsRoute(parsed: Pick<ParsedAwgConf, "dnsHost" | "allowedIps">, endpointIps: string[]): string | null {
   const dns = parsed.dnsHost;
-  if (!dns || !isPrivateIp(dns) || endpointIps.includes(dns)) {
+  if (!dns || !isPrivateIp(dns) || containsIp(endpointIps, dns)) {
     return null;
   }
   if (!parsed.allowedIps.some((cidr) => ipInCidr(dns, cidr))) {

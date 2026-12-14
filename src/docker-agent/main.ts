@@ -16,6 +16,23 @@ import {
 
 const PORT = 8090;
 const MAX_STDOUT_BYTES = 1_048_576;
+const DOCKER_PING_TIMEOUT_MS = 3_000;
+
+async function pingDockerWithTimeout(docker: Docker, timeoutMs = DOCKER_PING_TIMEOUT_MS): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      docker.ping(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("docker ping timeout")), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+}
 
 type InspectJson = {
   Name?: string;
@@ -189,8 +206,7 @@ export function startDockerAgent(docker: Docker, token: string) {
   return createServer((request, response) => {
     const url = request.url?.split("?")[0];
     if (request.method === "GET" && url === "/health") {
-      void docker
-        .ping()
+      void pingDockerWithTimeout(docker)
         .then(() => sendJson(response, 200, { ok: true }))
         .catch(() => {
           console.error("[docker-agent] docker ping failed");
@@ -218,6 +234,24 @@ function main() {
   server.listen(PORT, "0.0.0.0", () => {
     console.info(`[docker-agent] listening on ${PORT}`);
   });
+
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    console.info(`[docker-agent] stopping (${signal})`);
+    const failsafe = setTimeout(() => process.exit(0), 5_000);
+    failsafe.unref();
+    server.close(() => {
+      clearTimeout(failsafe);
+      process.exit(0);
+    });
+    server.closeIdleConnections?.();
+  };
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+  process.on("SIGINT", () => shutdown("SIGINT"));
 }
 
 main();

@@ -178,8 +178,11 @@ function main() {
               sendJson(response, 400, { error: "Нужен текст конфига AmneziaWG" });
               return;
             }
-            await tunnel.exclusive(() => tunnel.apply(body.conf as string));
-            sendJson(response, 200, await tunnel.status());
+            const status = await tunnel.exclusive(async () => {
+              await tunnel.apply(body.conf as string);
+              return tunnel.status();
+            });
+            sendJson(response, 200, status);
             return;
           }
           if (request.method === "DELETE" && url === "/v1/config") {
@@ -236,6 +239,25 @@ function main() {
     server.listen(PORT, "0.0.0.0", () => {
       console.info(`[awg] listening on ${PORT}`);
     });
+
+    let shuttingDown = false;
+    const shutdown = (signal: string) => {
+      if (shuttingDown) {
+        return;
+      }
+      shuttingDown = true;
+      console.info(`[awg] stopping (${signal})`);
+      const failsafe = setTimeout(() => process.exit(0), 5_000);
+      failsafe.unref();
+      server.close();
+      server.closeAllConnections?.();
+      void tunnel.shutdown().finally(() => {
+        clearTimeout(failsafe);
+        process.exit(0);
+      });
+    };
+    process.on("SIGTERM", () => shutdown("SIGTERM"));
+    process.on("SIGINT", () => shutdown("SIGINT"));
   });
 }
 

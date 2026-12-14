@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { lookup } from "node:dns/promises";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { isIP } from "node:net";
 
@@ -46,6 +46,23 @@ export type TunnelStatus = {
 const OUTPUT_LIMIT = 64_000;
 
 type CommandResult = { code: number; stdout: string; stderr: string; truncated: boolean };
+
+export function mergeKernelRouteSnapshots(
+  v4: Pick<CommandResult, "code" | "stdout" | "truncated">,
+  v6: Pick<CommandResult, "code" | "stdout" | "truncated">,
+  requireIpv6 = false,
+): { ok: true; routes: ShownRoute[] } | { ok: false } {
+  if (!kernelSnapshotUsable(v4) || v6.truncated) {
+    return { ok: false };
+  }
+  if (v6.code !== 0) {
+    if (requireIpv6) {
+      return { ok: false };
+    }
+    return { ok: true, routes: parseIfaceRoutes(v4.stdout) };
+  }
+  return { ok: true, routes: [...parseIfaceRoutes(v4.stdout), ...parseIfaceRoutes(v6.stdout)] };
+}
 
 export function rttFromAgentPing(code: number, stdout: string): number | null {
   const match = stdout.match(/time[=<]([0-9.]+)/);
@@ -149,7 +166,11 @@ export class AwgTunnel {
   }
 
   hasRoute(ip: string): boolean {
-    return this.routes.has(ip);
+    return this.hasTracked(ip);
+  }
+
+  shutdown(): Promise<void> {
+    return this.exclusive(() => this.clear());
   }
 
   async apply(conf: string): Promise<void> {
@@ -184,10 +205,14 @@ export class AwgTunnel {
       }
     });
     try {
-      await this.waitForLink();
-      const set = await run("awg", ["setconf", IFACE, CONF_PATH]);
-      if (set.code !== 0) {
-        throw new Error("Не удалось применить конфиг AmneziaWG");
+      try {
+        await this.waitForLink();
+        const set = await run("awg", ["setconf", IFACE, CONF_PATH]);
+        if (set.code !== 0) {
+          throw new Error("Не удалось применить конфиг AmneziaWG");
+        }
+      } finally {
+        await unlink(CONF_PATH).catch(() => undefined);
       }
       for (const address of parsed.addresses) {
         const added = await run("ip", ["addr", "add", address, "dev", IFACE]);
@@ -455,7 +480,7 @@ export class AwgTunnel {
   }
 
   private async addRoute(ip: string, prefix: 32 | 128) {
-    if (this.endpointIps.includes(ip)) {
+    if (this.endpointIps.some((endpointIp) => sameIp(endpointIp, ip))) {
       throw new Error("Адрес узла совпадает с endpoint туннеля");
     }
     const added = await run("ip", ["route", "replace", `${ip}/${prefix}`, "dev", IFACE]);
@@ -484,11 +509,12 @@ export class AwgTunnel {
   }
 
   private async readKernelRoutes(): Promise<{ ok: true; routes: ShownRoute[] } | { ok: false }> {
-    const shown = await run("ip", ["-o", "route", "show", "dev", IFACE]);
-    if (!kernelSnapshotUsable(shown)) {
-      return { ok: false };
-    }
-    return { ok: true, routes: parseIfaceRoutes(shown.stdout) };
+    const [v4, v6] = await Promise.all([
+      run("ip", ["-4", "-o", "route", "show", "dev", IFACE]),
+      run("ip", ["-6", "-o", "route", "show", "dev", IFACE]),
+    ]);
+    const requireIpv6 = this.parsed ? addressFamilies(this.parsed.addresses).includes(6) : false;
+    return mergeKernelRouteSnapshots(v4, v6, requireIpv6);
   }
 
   private bindingList(): AwgListedRoute[] {
@@ -591,9 +617,36 @@ export class AwgTunnel {
     this.stopping = true;
     const child = this.go;
     this.go = null;
-    if (child) {
-      child.kill("SIGTERM");
+    if (child && child.exitCode === null && child.signalCode === null) {
+      await new Promise<void>((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) {
+            return;
+          }
+          done = true;
+          clearTimeout(killTimer);
+          clearTimeout(giveUpTimer);
+          resolve();
+        };
+        const killTimer = setTimeout(() => {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            finish();
+          }
+        }, 2_000);
+        const giveUpTimer = setTimeout(finish, 3_000);
+        child.once("exit", finish);
+        child.once("error", finish);
+        try {
+          child.kill("SIGTERM");
+        } catch {
+          finish();
+        }
+      });
     }
+    await unlink(CONF_PATH).catch(() => undefined);
     await run("ip", ["link", "del", IFACE]);
     this.routes.clear();
     this.nodeBindings.clear();
