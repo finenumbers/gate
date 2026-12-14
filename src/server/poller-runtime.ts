@@ -30,10 +30,6 @@ export const pollerRuntime: PollerRuntime = ((globalThis as { __gatePoller?: Pol
   lastPruneAtMs: 0,
 });
 
-export function getPollerState() {
-  return { started: pollerRuntime.started, ownsLock: pollerRuntime.ownsLock };
-}
-
 export function getPollerEpoch(): number | null {
   return pollerRuntime.ownsLock ? pollerRuntime.epoch : null;
 }

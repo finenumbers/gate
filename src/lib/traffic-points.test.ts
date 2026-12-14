@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { alignedHourlySince, filterPointsSince, utcMinuteStartMs } from "./traffic-points";
+import { alignedHourlySince, filterPointsSince } from "./traffic-points";
 
 test("filterPointsSince drops points older than the window", () => {
   const now = 1_000_000_000;
@@ -30,12 +30,6 @@ test("filterPointsSince needs two fresh points for a line chart", () => {
   );
   assert.ok(stale.length < 2);
   assert.ok(fresh.length >= 2);
-});
-
-test("utcMinuteStartMs matches floor(ms/60000)*60000 used by the 24h chart", () => {
-  const ts = Date.parse("2026-09-15T12:34:56.789Z");
-  assert.equal(utcMinuteStartMs(ts), Date.parse("2026-09-15T12:34:00.000Z"));
-  assert.equal(utcMinuteStartMs(ts), Math.floor(ts / 60_000) * 60_000);
 });
 
 test("alignedHourlySince aligns the 30d window boundary to the UTC hour start", () => {

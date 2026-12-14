@@ -9,14 +9,14 @@ fi
 echo "[migrate] prisma migrate deploy"
 npx prisma migrate deploy
 
-PSQL_URL="${DATABASE_URL%%\?*}"
+PSQL_URL="$(node -e 'const u = new URL(process.env.DATABASE_URL); u.searchParams.delete("schema"); process.stdout.write(u.toString());')"
 
 echo "[migrate] prune raw samples older than 48h (per peer/server, indexed)"
 psql "$PSQL_URL" -v ON_ERROR_STOP=1 <<'SQL'
 DO $$
 DECLARE
   r RECORD;
-  cutoff TIMESTAMP := NOW() - INTERVAL '48 hours';
+  cutoff TIMESTAMP := (NOW() AT TIME ZONE 'UTC') - INTERVAL '48 hours';
 BEGIN
   FOR r IN SELECT id FROM peer LOOP
     DELETE FROM peer_sample WHERE "peerId" = r.id AND "capturedAt" < cutoff;
@@ -28,12 +28,8 @@ END $$;
 SQL
 
 echo "[migrate] vacuum raw sample tables"
-if ! psql "$PSQL_URL" -v ON_ERROR_STOP=1 -c 'VACUUM (FULL, ANALYZE) peer_sample;' \
-  || ! psql "$PSQL_URL" -v ON_ERROR_STOP=1 -c 'VACUUM (FULL, ANALYZE) server_sample;'; then
-  echo "[migrate] VACUUM FULL failed (often low disk); falling back to VACUUM ANALYZE" >&2
-  psql "$PSQL_URL" -v ON_ERROR_STOP=1 -c 'VACUUM (ANALYZE) peer_sample;'
-  psql "$PSQL_URL" -v ON_ERROR_STOP=1 -c 'VACUUM (ANALYZE) server_sample;'
-fi
+psql "$PSQL_URL" -v ON_ERROR_STOP=1 -c 'VACUUM (ANALYZE) peer_sample;'
+psql "$PSQL_URL" -v ON_ERROR_STOP=1 -c 'VACUUM (ANALYZE) server_sample;'
 
 echo "[migrate] backfill last sample and sparkline when empty"
 psql "$PSQL_URL" -v ON_ERROR_STOP=1 <<'SQL'

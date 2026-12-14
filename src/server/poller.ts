@@ -5,7 +5,6 @@ import { isServerPollDue } from "@/server/poll-due";
 import { clearAllQueues, pruneQueues, queueFor, waitAllQueuesIdle } from "@/server/poller-queues";
 import {
   getPollerEpoch,
-  getPollerState,
   isPruneDue,
   pollerRuntime,
   shouldEnqueueServerPoll,
@@ -15,8 +14,6 @@ import { ensureBlockCheckRefresh, stopBlockCheckRefresh } from "@/server/service
 import { pollServer, pruneOldSamples } from "@/server/services/collector.service";
 import { warnIfGeoipDisabled } from "@/server/services/geoip.service";
 import { ensureAppSettings } from "@/server/services/setup.service";
-
-export { getPollerState };
 
 const LEASE_HEARTBEAT_MS = 15_000;
 let leaseInFlight: Promise<boolean> | null = null;

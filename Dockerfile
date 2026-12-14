@@ -22,6 +22,11 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
+FROM base AS prod-deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+
 FROM base AS builder
 WORKDIR /app
 RUN apt-get update \
@@ -45,7 +50,7 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends openssl ca-certificates postgresql-client \
   && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
-RUN npm ci
+COPY --from=deps /app/node_modules ./node_modules
 COPY prisma ./prisma
 COPY docker/migrate-entrypoint.sh /migrate-entrypoint.sh
 RUN chmod +x /migrate-entrypoint.sh
@@ -83,7 +88,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=builder /app/dist/docker-agent.cjs ./dist/docker-agent.cjs
 COPY docker/docker-agent-entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
@@ -105,7 +110,7 @@ RUN apt-get update \
   && useradd --system --uid 1001 --gid nodejs nextjs
 
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
 COPY --from=builder --chown=nextjs:nodejs /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=builder --chown=nextjs:nodejs /app/dist/poller.cjs ./dist/poller.cjs
