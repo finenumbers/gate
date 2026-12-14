@@ -1,7 +1,7 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: gate-postgres
+    container_name: finenumbers-gate-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: gate
@@ -23,7 +23,7 @@ services:
       context: .
       dockerfile: Dockerfile
       target: migrator
-    container_name: gate-migrate
+    container_name: finenumbers-gate-migrate
     environment:
       DATABASE_URL: postgresql://gate:${POSTGRES_PASSWORD:-gate}@postgres:5432/gate?schema=public
     depends_on:
@@ -36,7 +36,7 @@ services:
       context: .
       dockerfile: Dockerfile
       target: runner
-    container_name: gate-app
+    container_name: finenumbers-gate-app
     restart: unless-stopped
     ports:
       - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8088}:8088"
@@ -78,7 +78,7 @@ services:
       context: .
       dockerfile: Dockerfile
       target: docker-agent
-    container_name: gate-docker-agent
+    container_name: finenumbers-gate-docker-agent
     restart: unless-stopped
     environment:
       GATE_DOCKER_AGENT_TOKEN: ${GATE_DOCKER_AGENT_TOKEN:?GATE_DOCKER_AGENT_TOKEN is required}
@@ -102,7 +102,7 @@ services:
       context: .
       dockerfile: Dockerfile
       target: poller
-    container_name: gate-poller
+    container_name: finenumbers-gate-poller
     restart: unless-stopped
     stop_grace_period: 20s
     cap_add:
@@ -138,7 +138,7 @@ services:
       context: .
       dockerfile: Dockerfile
       target: awg
-    container_name: gate-awg
+    container_name: finenumbers-gate-awg
     restart: unless-stopped
     cap_add:
       - NET_ADMIN

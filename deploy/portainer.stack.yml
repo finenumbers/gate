@@ -9,13 +9,13 @@
 #
 # After the first GHCR publish, set all packages to Public, including gate-awg.
 # NPM: see README «Настройка Nginx Proxy Manager».
-# Proxy Host: http://gate-app:8088, WebSockets ON, Force SSL.
+# Proxy Host: http://finenumbers-gate-app:8088, WebSockets ON, Force SSL.
 # APP_URL must be the public HTTPS URL without a trailing slash.
 
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: gate-postgres
+    container_name: finenumbers-gate-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: gate
@@ -33,7 +33,7 @@ services:
   migrate:
     image: ghcr.io/finenumbers/gate-migrate:latest
     pull_policy: always
-    container_name: gate-migrate
+    container_name: finenumbers-gate-migrate
     environment:
       DATABASE_URL: postgresql://gate:${POSTGRES_PASSWORD}@postgres:5432/gate?schema=public
     depends_on:
@@ -44,7 +44,7 @@ services:
   app:
     image: ghcr.io/finenumbers/gate:latest
     pull_policy: always
-    container_name: gate-app
+    container_name: finenumbers-gate-app
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://gate:${POSTGRES_PASSWORD}@postgres:5432/gate?schema=public
@@ -85,7 +85,7 @@ services:
   docker-agent:
     image: ghcr.io/finenumbers/gate-docker-agent:latest
     pull_policy: always
-    container_name: gate-docker-agent
+    container_name: finenumbers-gate-docker-agent
     restart: unless-stopped
     environment:
       GATE_DOCKER_AGENT_TOKEN: ${GATE_DOCKER_AGENT_TOKEN:?GATE_DOCKER_AGENT_TOKEN is required}
@@ -107,7 +107,7 @@ services:
   poller:
     image: ghcr.io/finenumbers/gate-poller:latest
     pull_policy: always
-    container_name: gate-poller
+    container_name: finenumbers-gate-poller
     restart: unless-stopped
     stop_grace_period: 20s
     cap_add:
@@ -144,7 +144,7 @@ services:
   awg:
     image: ghcr.io/finenumbers/gate-awg:latest
     pull_policy: always
-    container_name: gate-awg
+    container_name: finenumbers-gate-awg
     restart: unless-stopped
     cap_add:
       - NET_ADMIN

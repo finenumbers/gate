@@ -23,11 +23,11 @@ A single multi-stage `Dockerfile` (`node:22-bookworm-slim`) builds 5 runtime ima
 
 | Service / Container | Dockerfile Target | Port | Role & Security Boundaries |
 | --- | --- | --- | --- |
-| `app` (`gate-app`) | `runner` | `8088` | Next.js standalone UI, Server Actions, Better Auth, `/api/health`. Joins external network `proxy` (NPM). In production (`NODE_ENV=production`), in-process poller is OFF unless `GATE_RUN_POLLER=1`. |
-| `poller` (`gate-poller`) | `poller` | — | Background worker (`dist/poller.cjs`, `cap_add: NET_RAW`). Acquires `poller_lease`, polls VPN stats (SSH or `docker-agent`), runs 3-echo ICMP ping (keeps min RTT), GeoIP lookups, and Cheburcheck TSPU probes. Joins `proxy` (for local GeoIP if present). |
-| `migrate` (`gate-migrate`) | `migrator` | — | One-shot `docker/migrate-entrypoint.sh`: runs `prisma migrate deploy`, prunes `peer_sample`/`server_sample` > 48h, runs `VACUUM`, and backfills `Peer.last*` / `sparkline`. |
-| `docker-agent` (`gate-docker-agent`) | `docker-agent` | `8090` | Internal HTTP agent (`dist/docker-agent.cjs`) mounting `/var/run/docker.sock`. Bearer-protected (`GATE_DOCKER_AGENT_TOKEN`), strictly scoped to read-only inspection/exec on `amnezia-awg2` via `pollInnerScript()`. Never exposed to `proxy` or host ports. |
-| `awg` (`gate-awg`) | `awg` | `8091` | Optional `amneziawg-go` client tunnel + HTTP CONNECT proxy + ICMP (`dist/awg-agent.cjs`, `NET_ADMIN`/`NET_RAW`, `/dev/net/tun`), Bearer-protected (`GATE_AWG_TOKEN`). Routes **only** hosts explicitly flagged `accessViaAwg = true`; must never install a `0.0.0.0/0` default route or override container DNS. Never exposed to `proxy` or host ports. |
+| `app` (`finenumbers-gate-app`) | `runner` | `8088` | Next.js standalone UI, Server Actions, Better Auth, `/api/health`. Joins external network `proxy` (NPM). In production (`NODE_ENV=production`), in-process poller is OFF unless `GATE_RUN_POLLER=1`. |
+| `poller` (`finenumbers-gate-poller`) | `poller` | — | Background worker (`dist/poller.cjs`, `cap_add: NET_RAW`). Acquires `poller_lease`, polls VPN stats (SSH or `docker-agent`), runs 3-echo ICMP ping (keeps min RTT), GeoIP lookups, and Cheburcheck TSPU probes. Joins `proxy` (for local GeoIP if present). |
+| `migrate` (`finenumbers-gate-migrate`) | `migrator` | — | One-shot `docker/migrate-entrypoint.sh`: runs `prisma migrate deploy`, prunes `peer_sample`/`server_sample` > 48h, runs `VACUUM`, and backfills `Peer.last*` / `sparkline`. |
+| `docker-agent` (`finenumbers-gate-docker-agent`) | `docker-agent` | `8090` | Internal HTTP agent (`dist/docker-agent.cjs`) mounting `/var/run/docker.sock`. Bearer-protected (`GATE_DOCKER_AGENT_TOKEN`), strictly scoped to read-only inspection/exec on `amnezia-awg2` via `pollInnerScript()`. Never exposed to `proxy` or host ports. |
+| `awg` (`finenumbers-gate-awg`) | `awg` | `8091` | Optional `amneziawg-go` client tunnel + HTTP CONNECT proxy + ICMP (`dist/awg-agent.cjs`, `NET_ADMIN`/`NET_RAW`, `/dev/net/tun`), Bearer-protected (`GATE_AWG_TOKEN`). Routes **only** hosts explicitly flagged `accessViaAwg = true`; must never install a `0.0.0.0/0` default route or override container DNS. Never exposed to `proxy` or host ports. |
 
 ---
 
@@ -88,7 +88,7 @@ Run relevant checks before finishing changes:
 - **Production Environment:**
   - Hosted on **`netsense.cloud`** (SSH access available) running **Docker standalone** managed via **Portainer** (not Swarm).
   - Portainer stack tracks `https://github.com/finenumbers/gate`, branch `main`, compose file `deploy/portainer.stack.yml`.
-  - Sits behind an existing Nginx Proxy Manager on external Docker network `proxy` (NPM forwards to `http://gate-app:8088`, WebSockets ON, Force SSL; `APP_URL` must match the public HTTPS origin with no trailing `/`).
+  - Sits behind an existing Nginx Proxy Manager on external Docker network `proxy` (NPM forwards to `http://finenumbers-gate-app:8088`, WebSockets ON, Force SSL; `APP_URL` must match the public HTTPS origin with no trailing `/`).
   - Rollout flow: push to `main` → wait for GHCR `GHCR latest` workflow to finish → Portainer *Pull and redeploy* with *Re-pull image* enabled.
 - **Production SSH Safety:**
   - Treat `netsense.cloud` as strictly **read-only** by default (inspect `docker ps`, `docker logs`, `docker inspect`, network/health status).
