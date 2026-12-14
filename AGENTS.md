@@ -52,13 +52,14 @@ Run relevant checks before finishing changes:
 
 - **Unit tests:** `npm test`
   - Uses Node's built-in test runner via `tsx` on: `src/lib/*.test.ts`, `src/lib/**/*.test.ts`, `src/server/*.test.ts`, `src/server/**/*.test.ts`, `src/awg-agent/*.test.ts`. Place new tests under these globs (or update `package.json`).
+- **Typecheck:** `npx tsc --noEmit`
 - **Lint:** `npm run lint`
 - **Production Next.js build (includes typecheck):** `npm run build`
   - *macOS sandbox gotcha:* `browserslist` traverses up to `/Users/<user>/package.json` and may fail with `EPERM` inside a restricted sandbox. Run inside Docker (Node 22) or outside the sandbox when needed.
 - **Prisma schema validation & client generation:**
   - `DATABASE_URL=postgresql://gate:gate@localhost:5435/gate?schema=public npx prisma validate`
   - `npm run db:generate`
-- **Standalone worker/agent bundle checks** (match `Dockerfile` flags; write to `/tmp/` locally because `dist/` is **not** in `.gitignore` — never leave untracked `dist/` files in the repo):
+- **Standalone worker/agent bundle checks** (match `Dockerfile` flags; write to `/tmp/` locally to keep the workspace clean):
   ```bash
   npx esbuild src/worker/main.ts --bundle --platform=node --outfile=/tmp/poller.cjs --alias:server-only=./src/worker/server-only-stub.ts --external:@prisma/client --external:ssh2
   npx esbuild src/docker-agent/main.ts --bundle --platform=node --outfile=/tmp/docker-agent.cjs --external:dockerode
@@ -70,7 +71,6 @@ Run relevant checks before finishing changes:
 
 ### Known Environment & Baseline Gotchas
 - **Node version parity:** CI and `Dockerfile` use **Node 22**. Prefer Docker / Node 22 when checking runtime or native dependency compatibility.
-- **Pre-existing `tsc --noEmit` note:** Direct `npx tsc --noEmit` currently reports `TS2540` on readonly `process.env.NODE_ENV` assignments in `src/server/poller-mode.test.ts` (while `npm run build` succeeds). Do not mistake those pre-existing test lines for a new regression.
 - **Local `.env`:** Never commit `.env` or secrets. Required vars for `docker compose up`: `BETTER_AUTH_SECRET`, `APP_ENCRYPTION_KEY`, `GATE_DOCKER_AGENT_TOKEN`, `GATE_AWG_TOKEN` (see `.env.example` and `scripts/generate-dev-env.sh`).
 
 ---
@@ -78,7 +78,7 @@ Run relevant checks before finishing changes:
 ## 5. CI/CD & Production Deployment (`netsense.cloud`)
 
 - **CI Pipeline (`.github/workflows/docker.yml`):**
-  - On every PR and push to `main`: `npm ci` → `npx prisma generate` → `npm run lint` → `npm test` (Node 22). Does **not** overwrite prod `:latest` images.
+  - On every PR and push to `main`: `npm ci` → `npx prisma generate` → `npx tsc --noEmit` → `npm run lint` → `npm test` (Node 22). Does **not** overwrite prod `:latest` images.
   - On stable GitHub Release (`release: [published]`, non-draft, non-prerelease, verified against `origin/main` HEAD) or manual `workflow_dispatch` on `main` (after `test` passes): builds and pushes all 5 `linux/amd64` images via `docker-bake.hcl` (`:latest` + `:vX.Y.Z`) to `ghcr.io/finenumbers/gate*:latest`, then sends `POST` to `secrets.PORTAINER_WEBHOOK_URL` (if configured):
     - `ghcr.io/finenumbers/gate:latest`
     - `ghcr.io/finenumbers/gate-poller:latest`
