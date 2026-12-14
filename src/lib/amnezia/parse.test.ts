@@ -175,6 +175,19 @@ test("garbage transfer is not ok even with a public key", () => {
   assert.equal(parsed.handshakeOk, true);
 });
 
+test("non-numeric transfer and handshake columns do not throw BigInt SyntaxError", () => {
+  const parsed = parsePollOutput(
+    sectioned({
+      "public-key": `awg0\t${KEY_A}`,
+      "listen-port": "awg0\t55424",
+      "latest-handshakes": `awg0\t${KEY_B}\tinvalid`,
+      transfer: `awg0\t${KEY_B}\t(none)\tfoo`,
+    }),
+  );
+  assert.equal(parsed.transferOk, false);
+  assert.equal(parsed.handshakeOk, false);
+});
+
 test("selects running amnezia-awg2 and does not invent containers", () => {
   const rows = parseDockerPs("amnezia-awg2\trunning\namnezia-awg\texited\namnezia-dns\trunning\n");
   assert.equal(rows.some((row) => row.name === "amnezia-dns"), false);

@@ -42,7 +42,7 @@ export class SshSessionRegistry {
   private readonly maxAgeMs: number;
   private readonly createClient: SshClientFactory;
   private readonly entries = new Map<string, SessionEntry>();
-  private readonly inflight = new Map<string, Promise<SessionEntry>>();
+  private readonly inflight = new Map<string, { promise: Promise<SessionEntry>; fingerprint: string }>();
   private readonly generations = new Map<string, number>();
 
   constructor(options?: { maxAgeMs?: number; createClient?: SshClientFactory }) {
@@ -65,22 +65,26 @@ export class SshSessionRegistry {
 
     const pending = this.inflight.get(serverId);
     if (pending) {
-      const entry = await pending;
-      if (this.isReusable(entry, fingerprint)) {
-        return { client: entry.client, hostKeyFingerprint: entry.hostKeyFingerprint };
-      }
-      if (this.entries.get(serverId) === entry) {
+      if (pending.fingerprint === fingerprint) {
+        const entry = await pending.promise;
+        if (this.isReusable(entry, fingerprint)) {
+          return { client: entry.client, hostKeyFingerprint: entry.hostKeyFingerprint };
+        }
+        if (this.entries.get(serverId) === entry) {
+          this.invalidate(serverId);
+        }
+      } else {
         this.invalidate(serverId);
       }
     }
 
     const connecting = this.open(serverId, config, fingerprint);
-    this.inflight.set(serverId, connecting);
+    this.inflight.set(serverId, { promise: connecting, fingerprint });
     try {
       const entry = await connecting;
       return { client: entry.client, hostKeyFingerprint: entry.hostKeyFingerprint };
     } finally {
-      if (this.inflight.get(serverId) === connecting) {
+      if (this.inflight.get(serverId)?.promise === connecting) {
         this.inflight.delete(serverId);
       }
     }

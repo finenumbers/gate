@@ -47,6 +47,8 @@ function appendStreamData(current: string, chunk: Buffer): string {
 export class SshClient implements SshSession {
   private client = new Client();
   private alive = false;
+  private closed = false;
+  private tunnel: Socket | null = null;
 
   isAlive(): boolean {
     return this.alive;
@@ -57,7 +59,15 @@ export class SshClient implements SshSession {
     let tunnel: Socket | undefined;
     if (config.viaAwg) {
       const ip = await prepareAwgHost(config.host);
+      if (this.closed) {
+        throw new Error("Not connected");
+      }
       tunnel = await openAwgTunnelSocket(ip, config.port);
+      if (this.closed) {
+        tunnel.destroy();
+        throw new Error("Not connected");
+      }
+      this.tunnel = tunnel;
     }
     const connectConfig: ConnectConfig = {
       host: config.host,
@@ -94,7 +104,7 @@ export class SshClient implements SshSession {
         })
         .on("error", (error) => {
           this.alive = false;
-          tunnel?.destroy();
+          this.destroyTunnel();
           if (settled) {
             return;
           }
@@ -103,9 +113,11 @@ export class SshClient implements SshSession {
         })
         .on("close", () => {
           this.alive = false;
+          this.destroyTunnel();
         })
         .on("end", () => {
           this.alive = false;
+          this.destroyTunnel();
         })
         .connect(connectConfig);
     });
@@ -118,12 +130,17 @@ export class SshClient implements SshSession {
 
     return new Promise((resolve, reject) => {
       let settled = false;
+      const onConnDrop = (error?: Error) => {
+        finish(error instanceof Error ? error : new Error("Not connected"));
+      };
       const finish = (error?: Error, result?: ExecResult) => {
         if (settled) {
           return;
         }
         settled = true;
         clearTimeout(timeout);
+        this.client.off("close", onConnDrop);
+        this.client.off("error", onConnDrop);
         if (error) {
           reject(error);
           return;
@@ -135,6 +152,9 @@ export class SshClient implements SshSession {
         this.end();
         finish(new Error(`SSH-команда превысила ${execTimeoutMs} мс`));
       }, execTimeoutMs);
+
+      this.client.once("close", onConnDrop);
+      this.client.once("error", onConnDrop);
 
       this.client.exec(command, (err, stream) => {
         if (err) {
@@ -165,8 +185,17 @@ export class SshClient implements SshSession {
   }
 
   end(): void {
+    this.closed = true;
     this.alive = false;
+    this.destroyTunnel();
     this.client.end();
+  }
+
+  private destroyTunnel(): void {
+    if (this.tunnel) {
+      this.tunnel.destroy();
+      this.tunnel = null;
+    }
   }
 }
 
@@ -176,6 +205,7 @@ export async function withDeadline<T>(
   onTimeout: () => void,
   message?: string,
 ): Promise<T> {
+  void work.catch(() => undefined);
   const label = message ?? `SSH-опрос превысил ${deadlineMs} мс`;
   if (deadlineMs <= 0) {
     onTimeout();

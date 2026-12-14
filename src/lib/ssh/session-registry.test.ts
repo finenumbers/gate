@@ -182,3 +182,29 @@ test("closeAll during connect does not keep the session", async () => {
     registry.closeAll();
   });
 });
+
+test("concurrent acquire with new config opens its own session even if previous config fails", async () => {
+  let rejectFirst!: (error: Error) => void;
+  const firstHold = new Promise<void>((_, reject) => {
+    rejectFirst = reject;
+  });
+  let count = 0;
+  const registry = new SshSessionRegistry({
+    createClient: () => {
+      count += 1;
+      if (count === 1) {
+        return new FakeClient(undefined, firstHold);
+      }
+      return new FakeClient();
+    },
+  });
+
+  const first = registry.acquire("srv-1", { ...baseConfig, password: "old" });
+  const second = registry.acquire("srv-1", { ...baseConfig, password: "new" });
+  rejectFirst(new Error("bad old password"));
+
+  await assert.rejects(first, /bad old password/);
+  const result = await second;
+  assert.equal(result.client.isAlive(), true);
+  assert.equal(count, 2);
+});

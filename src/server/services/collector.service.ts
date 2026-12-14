@@ -347,16 +347,28 @@ async function pollRemote(
   const registry = getSshSessionRegistry();
   const startedAt = Date.now();
   const remaining = () => Math.max(0, deadlineMs - (Date.now() - startedAt));
+  const deadlineMessage = `SSH-опрос превысил ${deadlineMs} мс`;
 
   const attempt = async (alreadyRetried: boolean) => {
     try {
-      const { client, hostKeyFingerprint } = await registry.acquire(serverId, config);
-      const result = await withDeadline(readVpnState(client, prefix, containerName), remaining(), () => {
-        registry.invalidate(serverId);
-      });
-      return { ...result, hostKeyFingerprint };
+      const budget = remaining();
+      if (budget <= 0) {
+        throw new Error(deadlineMessage);
+      }
+      return await withDeadline(
+        (async () => {
+          const { client, hostKeyFingerprint } = await registry.acquire(serverId, config);
+          const result = await readVpnState(client, prefix, containerName);
+          return { ...result, hostKeyFingerprint };
+        })(),
+        budget,
+        () => {
+          registry.invalidate(serverId);
+        },
+        deadlineMessage,
+      );
     } catch (error) {
-      if (shouldRetrySshPoll(error, alreadyRetried)) {
+      if (shouldRetrySshPoll(error, alreadyRetried, remaining())) {
         registry.invalidate(serverId);
         return attempt(true);
       }

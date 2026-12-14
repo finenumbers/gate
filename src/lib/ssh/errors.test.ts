@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { withDeadline } from "./client";
 import { canCommitPoll, isSshAuthError, isSshSessionRevokedError, isSshTransportError, shouldRetrySshPoll } from "./errors";
 import { SshSessionRevokedError } from "./session-registry";
 
@@ -25,6 +26,8 @@ test("does not treat command or auth errors as transport", () => {
 test("retries transport once and never retries command or auth", () => {
   assert.equal(shouldRetrySshPoll(new Error("Not connected"), false), true);
   assert.equal(shouldRetrySshPoll(new Error("Not connected"), true), false);
+  assert.equal(shouldRetrySshPoll(new Error("Not connected"), false, 0), false);
+  assert.equal(shouldRetrySshPoll(new Error("SSH-опрос превысил 120000 мс"), false, 0), false);
   const collector = Object.assign(new Error("нет счётчиков"), { name: "CollectorError" });
   assert.equal(shouldRetrySshPoll(collector, false), false);
   const auth = Object.assign(new Error("Permission denied"), { level: "client-authentication" });
@@ -36,6 +39,36 @@ test("does not treat a revoked session as transport or retryable", () => {
   assert.equal(isSshSessionRevokedError(revoked), true);
   assert.equal(isSshTransportError(revoked), false);
   assert.equal(shouldRetrySshPoll(revoked, false), false);
+});
+
+test("withDeadline at zero budget swallows late work rejection without unhandledRejection", async () => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => {
+    unhandled.push(reason);
+  };
+  process.on("unhandledRejection", onUnhandled);
+  try {
+    let timedOut = false;
+    const lateWork = new Promise<string>((_, reject) => {
+      setTimeout(() => reject(new Error("late failure")), 5);
+    });
+    await assert.rejects(
+      withDeadline(
+        lateWork,
+        0,
+        () => {
+          timedOut = true;
+        },
+        "SSH-опрос превысил 120000 мс",
+      ),
+      /SSH-опрос превысил 120000 мс/,
+    );
+    assert.equal(timedOut, true);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off("unhandledRejection", onUnhandled);
+  }
 });
 
 test("commit is allowed only for the same live epoch", () => {

@@ -54,8 +54,8 @@ export function isSshTransportError(error: unknown): boolean {
   );
 }
 
-export function shouldRetrySshPoll(error: unknown, alreadyRetried: boolean): boolean {
-  if (alreadyRetried || isCollectorError(error) || isSshAuthError(error) || isSshSessionRevokedError(error)) {
+export function shouldRetrySshPoll(error: unknown, alreadyRetried: boolean, remainingMs = 1): boolean {
+  if (remainingMs <= 0 || alreadyRetried || isCollectorError(error) || isSshAuthError(error) || isSshSessionRevokedError(error)) {
     return false;
   }
   return isSshTransportError(error);

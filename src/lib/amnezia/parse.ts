@@ -176,20 +176,36 @@ export function parsePollOutput(raw: string): ParsedPoll {
   });
 
   let handshakeParsed = false;
+  let handshakeInvalid = false;
   parsePeerMap(sections.get("latest-handshakes") ?? "", (parts) => {
-    if (parts.length < 2) return;
+    if (parts.length < 2) {
+      handshakeInvalid = true;
+      return;
+    }
+    if (!/^\d+$/.test(parts[1])) {
+      handshakeInvalid = true;
+      return;
+    }
     const peer = ensure(parts[0]);
-    const value = BigInt(parts[1] || "0");
+    const value = BigInt(parts[1]);
     peer.handshakeUnix = value;
     handshakeParsed = true;
   });
 
   let transferParsed = false;
+  let transferInvalid = false;
   parsePeerMap(sections.get("transfer") ?? "", (parts) => {
-    if (parts.length < 3) return;
+    if (parts.length < 3) {
+      transferInvalid = true;
+      return;
+    }
+    if (!/^\d+$/.test(parts[1]) || !/^\d+$/.test(parts[2])) {
+      transferInvalid = true;
+      return;
+    }
     const peer = ensure(parts[0]);
-    peer.rxBytes = BigInt(parts[1] || "0");
-    peer.txBytes = BigInt(parts[2] || "0");
+    peer.rxBytes = BigInt(parts[1]);
+    peer.txBytes = BigInt(parts[2]);
     transferParsed = true;
   });
 
@@ -225,8 +241,8 @@ export function parsePollOutput(raw: string): ParsedPoll {
     listenPort,
     awgVersion,
     peers: [...peers.values()],
-    transferOk: selectorOk(sections.get("transfer"), transferParsed, hasInterfaceIdentity),
-    handshakeOk: selectorOk(sections.get("latest-handshakes"), handshakeParsed, hasInterfaceIdentity),
+    transferOk: !transferInvalid && selectorOk(sections.get("transfer"), transferParsed, hasInterfaceIdentity),
+    handshakeOk: !handshakeInvalid && selectorOk(sections.get("latest-handshakes"), handshakeParsed, hasInterfaceIdentity),
   };
 }
 
