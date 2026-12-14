@@ -1,4 +1,5 @@
 import { connect, type Socket } from "node:net";
+import type { Duplex } from "node:stream";
 
 import { formatConnectTarget, splitHttpHead } from "@/lib/awg/connect";
 import { parseAwgRoutePayload, type AwgListedRoute } from "@/lib/awg/routes";
@@ -189,20 +190,15 @@ export async function prepareAwgHost(host: string): Promise<string> {
   return body.ip;
 }
 
-export function openAwgTunnelSocket(ip: string, port: number): Promise<Socket> {
-  const config = agentConfig();
-  if (!config) {
-    return Promise.reject(new Error("Клиент AmneziaWG не настроен в окружении"));
-  }
-  if (!isSafeProbeHost(ip)) {
-    return Promise.reject(new Error("Некорректный адрес узла"));
-  }
-  const proxy = new URL(config.url);
-  const proxyPort = Number(proxy.port || 80);
-  const target = formatConnectTarget(ip, port);
+export function negotiateAwgConnect<T extends Duplex>(
+  socket: T,
+  target: string,
+  token: string,
+  options?: { sendImmediately?: boolean; timeoutMs?: number },
+): Promise<T> {
   const maxHeadBytes = 8192;
+  const timeoutMs = options?.timeoutMs ?? 10_000;
   return new Promise((resolve, reject) => {
-    const socket = connect(proxyPort, proxy.hostname);
     const chunks: Buffer[] = [];
     let totalBytes = 0;
     let settled = false;
@@ -223,7 +219,7 @@ export function openAwgTunnelSocket(ip: string, port: number): Promise<Socket> {
       socket.destroy();
       reject(error);
     };
-    const timer = setTimeout(() => fail(new Error("Контейнер AmneziaWG недоступен")), 10_000);
+    const timer = setTimeout(() => fail(new Error("Контейнер AmneziaWG недоступен")), timeoutMs);
     const onError = (error: unknown) => {
       fail(error instanceof Error ? error : new Error("Контейнер AmneziaWG недоступен"));
     };
@@ -232,7 +228,7 @@ export function openAwgTunnelSocket(ip: string, port: number): Promise<Socket> {
     };
     const onConnect = () => {
       socket.write(
-        `CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\nAuthorization: Bearer ${config.token}\r\n\r\n`,
+        `CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\nAuthorization: Bearer ${token}\r\n\r\n`,
       );
     };
     const onData = (chunk: Buffer) => {
@@ -252,6 +248,7 @@ export function openAwgTunnelSocket(ip: string, port: number): Promise<Socket> {
       }
       settled = true;
       cleanup();
+      socket.pause();
       if (split.rest.length > 0) {
         socket.unshift(split.rest);
       }
@@ -260,8 +257,27 @@ export function openAwgTunnelSocket(ip: string, port: number): Promise<Socket> {
     socket.on("error", onError);
     socket.on("close", onClose);
     socket.on("end", onClose);
-    socket.on("connect", onConnect);
     socket.on("data", onData);
+    if (options?.sendImmediately) {
+      onConnect();
+    } else {
+      socket.on("connect", onConnect);
+    }
   });
+}
+
+export function openAwgTunnelSocket(ip: string, port: number): Promise<Socket> {
+  const config = agentConfig();
+  if (!config) {
+    return Promise.reject(new Error("Клиент AmneziaWG не настроен в окружении"));
+  }
+  if (!isSafeProbeHost(ip)) {
+    return Promise.reject(new Error("Некорректный адрес узла"));
+  }
+  const proxy = new URL(config.url);
+  const proxyPort = Number(proxy.port || 80);
+  const target = formatConnectTarget(ip, port);
+  const socket = connect(proxyPort, proxy.hostname);
+  return negotiateAwgConnect(socket, target, config.token);
 }
 
